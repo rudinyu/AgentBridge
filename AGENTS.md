@@ -16,11 +16,12 @@ All of these cover implementation, bug fixes, refactoring, tests, build scripts,
 
 ### Claude agents (Claude Code)
 
-- Use Claude Opus 5.5 (`claude-opus-5-5`) for code changes.
-- If the current agent is running a different Claude model, delegate each code-writing task to a subagent with the `opus` model, using bounded file ownership and preserving other changes. If delegation is unavailable, report the blocker and request an explicit model override; do not silently use another model.
+(Set by the user on 2026-12-09: only OpenAI / Codex agents are bound to a model.)
+
+- No specific model is required. Use the model the user selected for the task; do not delegate or ask for an override.
 - The OpenAI Luna Max rule does not apply to Claude agents.
 
 ### Local-model agents
 
 - No specific model is required. Use the model the user selected for the task.
-- The OpenAI Luna Max rule and the Claude Opus rule do not apply to local-model agents.
+- The OpenAI Luna Max rule does not apply to local-model agents.
