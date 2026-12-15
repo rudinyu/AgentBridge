@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.26.0 — 2026-12-31
+
+### Added
+
+- **Reasoning effort for Local OpenAI-compatible models:** choose an effort per request, with supported levels read from llama.cpp's chat-template capabilities; unsupported selections are refused before chat is sent.
+- **Loaded-context-aware compression:** for OpenAI-compatible servers that report a loaded context, Local input budgeting now uses the smaller of the configured and loaded windows, after reserving output tokens and a safety margin.
+
 ## 0.25.1 — 2026-12-30
 
 ### Fixed

@@ -77,6 +77,14 @@ final class AppLocalizationTests: XCTestCase {
             language: .traditionalChinese
         )
         XCTAssertEqual(shown, "已載入共享記憶 revision 7，包含 3 個先前回合（內容已截短）.")
+
+        XCTAssertEqual(
+            AppLocalization.display(
+                "The selected reasoning effort is not supported by the local server's chat template. Available server-reported levels: none. Choose Server default or a server-reported level.",
+                language: .traditionalChinese
+            ),
+            "所選推理強度不受本機伺服器的對話範本支援。伺服器回報的可用推理強度：無。請選擇伺服器預設或伺服器回報的其中一種強度。"
+        )
     }
 
     func testChineseLeavesUnknownTextAlone() {

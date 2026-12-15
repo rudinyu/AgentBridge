@@ -2493,3 +2493,16 @@
 "value.file.typeChanged" = "類型變更";
 "value.file.untracked" = "新增";
 "value.file.unknown" = "未知";
+"Server default" = "伺服器預設";
+"Unsupported selection: %@" = "伺服器未回報此選項：%@";
+"Reasoning choices come from the local server's reported chat-template capabilities. Server default sends no reasoning_effort field." = "推理強度選項取自本機伺服器回報的對話範本能力。選擇伺服器預設時不會傳送 reasoning_effort 欄位。";
+"The local server did not report supported reasoning levels. Server default is safest; common choices are sent per request and may be ignored or rejected. A custom level is also unverified." = "本機伺服器沒有回報支援的推理強度。伺服器預設最安全；選擇常見強度後會隨每次要求傳送，也可能被忽略或拒絕。自訂強度同樣未經伺服器確認。";
+"Custom level (unverified)" = "自訂強度（未驗證）";
+"A custom effort value is sent without server capability validation and may be ignored or rejected." = "自訂強度會在未經伺服器能力驗證的情況下隨要求送出，可能遭忽略或拒絕。";
+"The local service reported reasoning effort capabilities." = "本機服務已回報推理強度能力。";
+"Server-reported reasoning effort levels: %@" = "伺服器回報的推理強度：%@";
+"Context compression is capped at about %@ UTF-8 bytes after reserving %@ output tokens and a 512-token safety margin. Byte counts are a conservative planning limit, not an exact tokenizer count." = "上下文壓縮上限約為 %@ 個 UTF-8 位元組，並保留 %@ 個輸出 token 與 512 個 token 安全餘裕。位元組數是保守的規劃上限，不是精確的 tokenizer 計數。";
+"This preview uses the detected loaded context of %@ tokens." = "此預覽使用偵測到的 %@ token 載入上下文。";
+"This Local server loaded the model with %@ tokens of context. Requests are refused if the configured window is larger; lower it, or reload the model with a longer context." = "本機伺服器以 %@ token 上下文載入模型。設定值較大時會拒絕要求；請調低設定，或以更長的上下文重新載入模型。";
+"OpenAI-compatible servers keep the context they loaded. A reported loaded value is used for the suggestion and context preview; reload the model with a longer context to increase it." = "OpenAI 相容伺服器會沿用載入模型時的上下文。若伺服器有回報載入值，建議值與上下文預覽都會採用；如需增加，請以更長上下文重新載入模型。";
+"The selected reasoning effort is not supported by the local server's chat template. Available server-reported levels: %@. Choose Server default or a server-reported level." = "所選推理強度不受本機伺服器的對話範本支援。伺服器回報的可用推理強度：%@。請選擇伺服器預設或伺服器回報的其中一種強度。";

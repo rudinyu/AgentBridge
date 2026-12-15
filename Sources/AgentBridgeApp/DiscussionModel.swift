@@ -113,7 +113,8 @@ final class DiscussionModel {
         return try service.previewDiscussionContext(
             id: id,
             currentPrompt: currentPrompt,
-            settings: localSettings
+            settings: localSettings,
+            reportedLoadedContextTokens: localSettings == nil ? nil : app.detectedLocalLoadedContextTokens
         )
     }
 

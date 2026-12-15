@@ -6,6 +6,10 @@ struct LocalModelSettingsSection: View {
 
     private var localSettings: LocalModelSettings { model.settings.localModel }
 
+    private var reasoningEffortChoices: [String] {
+        model.localModelContextInfo?.reasoningEffortLevels ?? LocalModelSettings.commonReasoningEfforts
+    }
+
     var body: some View {
         GroupBox(model.localized("Local model settings")) {
             VStack(alignment: .leading, spacing: 9) {
@@ -42,6 +46,47 @@ struct LocalModelSettingsSection: View {
                 .font(.caption)
                 Text(model.localized("Context window: 1,024–131,072 tokens. Output reserve: 1–32,768 tokens, leaving at least 513 tokens for input and safety margin. Token estimates are approximate."))
                     .font(.caption2).foregroundStyle(.secondary)
+                if localSettings.backend == .openAICompatible {
+                    Picker(model.localized("Reasoning effort"), selection: $model.settings.localModel.reasoningEffort) {
+                        Text(model.localized("Server default")).tag(Optional<String>.none)
+                        ForEach(reasoningEffortChoices, id: \.self) { effort in
+                            Text(effort).tag(Optional(effort))
+                        }
+                        if let selected = localSettings.reasoningEffort,
+                           !reasoningEffortChoices.contains(selected) {
+                            Text(model.localizedFormat("Unsupported selection: %@", selected))
+                                .tag(Optional(selected))
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    if model.localModelContextInfo?.reasoningEffortLevels != nil {
+                        Text(model.localized("Reasoning choices come from the local server's reported chat-template capabilities. Server default sends no reasoning_effort field."))
+                            .font(.caption2).foregroundStyle(.secondary)
+                    } else {
+                        TextField(model.localized("Custom level (unverified)"), text: Binding(
+                            get: {
+                                guard let selected = localSettings.reasoningEffort,
+                                      !LocalModelSettings.commonReasoningEfforts.contains(selected) else { return "" }
+                                return selected
+                            },
+                            set: { value in
+                                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if trimmed.isEmpty {
+                                    if let selected = model.settings.localModel.reasoningEffort,
+                                       !LocalModelSettings.commonReasoningEfforts.contains(selected) {
+                                        model.settings.localModel.reasoningEffort = nil
+                                    }
+                                } else {
+                                    model.settings.localModel.reasoningEffort = trimmed
+                                }
+                            }
+                        ))
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityHint(model.localized("A custom effort value is sent without server capability validation and may be ignored or rejected."))
+                        Text(model.localized("The local server did not report supported reasoning levels. Server default is safest; common choices are sent per request and may be ignored or rejected. A custom level is also unverified."))
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
                 LocalContextDetectionView(model: model)
                 if localSettings.backend == .ollama {
                     LocalKeepAlivePicker(model: model)
@@ -116,9 +161,12 @@ struct ContextPreviewSheet: View {
         Int((Double(preview.report.sentBytes) / 2.0).rounded(.up))
     }
 
-    private var estimatedInputBudget: Int? {
+    private var inputByteBudget: Int? {
         guard let settings else { return nil }
-        return max(0, settings.contextWindowTokens - settings.maxOutputTokens - 512)
+        let contextWindow = settings.backend == .openAICompatible
+            ? min(settings.contextWindowTokens, model.detectedLocalLoadedContextTokens ?? settings.contextWindowTokens)
+            : settings.contextWindowTokens
+        return max(0, contextWindow - settings.maxOutputTokens - 512)
     }
 
     private var summaryLabel: String {
@@ -174,10 +222,16 @@ struct ContextPreviewSheet: View {
                         metric(model.localized("Prepared input bytes"), value: String(preview.report.sentBytes))
                         metric(model.localized("Estimated input from bytes"), value: "≈ \(estimatedInputTokens) tokens")
                     }
-                    if let settings, let estimatedInputBudget {
-                        Text(model.localizedFormat("Estimated input budget: about %@ tokens after reserving %@ output tokens and a 512-token safety margin. The byte-based estimate is not an exact tokenizer count; tokenization varies by model and language.", String(estimatedInputBudget), String(settings.maxOutputTokens)))
+                    if let settings, let inputByteBudget {
+                        Text(model.localizedFormat("Context compression is capped at about %@ UTF-8 bytes after reserving %@ output tokens and a 512-token safety margin. Byte counts are a conservative planning limit, not an exact tokenizer count.", String(inputByteBudget), String(settings.maxOutputTokens)))
                             .font(.caption2).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                        if settings.backend == .openAICompatible,
+                           let loaded = model.detectedLocalLoadedContextTokens {
+                            Text(model.localizedFormat("This preview uses the detected loaded context of %@ tokens.", String(loaded)))
+                                .font(.caption2).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     } else {
                         Text(model.localized("The provider controls its context window and tokenizer. This byte-based input estimate is not an exact token count."))
                             .font(.caption2).foregroundStyle(.secondary)
@@ -278,17 +332,22 @@ struct LocalContextDetectionView: View {
                     info.loadedTokens.map(String.init) ?? model.localized(info.isLoaded == false ? "not loaded" : "not reported")
                 ))
                 .font(.caption.monospacedDigit())
+                if let levels = info.reasoningEffortLevels {
+                    Text(model.localizedFormat("Server-reported reasoning effort levels: %@", levels.isEmpty ? model.localized("none") : levels.joined(separator: ", ")))
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if model.settings.localModel.backend == .openAICompatible,
                    let loaded = info.loadedTokens,
                    model.settings.localModel.contextWindowTokens > loaded {
-                    Text(model.localizedFormat("LM Studio loaded this model with %@ tokens of context. Local requests are refused while the context window is larger; lower it, or reload the model in LM Studio with a longer context.", String(loaded)))
+                    Text(model.localizedFormat("This Local server loaded the model with %@ tokens of context. Requests are refused if the configured window is larger; lower it, or reload the model with a longer context.", String(loaded)))
                         .font(.caption2).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Text(model.localized(model.settings.localModel.backend == .ollama
                 ? "Ollama uses this context window for every request. The suggestion is the model's maximum, held to what this Mac's memory can carry."
-                : "LM Studio keeps the context it loaded the model with, so the suggestion matches it. To use more, reload the model in LM Studio with a longer context."))
+                : "OpenAI-compatible servers keep the context they loaded. A reported loaded value is used for the suggestion and context preview; reload the model with a longer context to increase it."))
                 .font(.caption2).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

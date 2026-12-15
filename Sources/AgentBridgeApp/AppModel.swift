@@ -1044,6 +1044,17 @@ final class AppModel {
         )
     }
 
+    /// The most recent context detection for this endpoint and model. Callers
+    /// use it to keep previews inside an OpenAI-compatible server's allocation.
+    var detectedLocalLoadedContextTokens: Int? {
+        guard settings.localModel.backend == .openAICompatible,
+              let source = localModelContextInfoSource,
+              source.backend == settings.localModel.backend,
+              source.endpoint == settings.localModel.endpoint,
+              source.model == settings.localModel.model else { return nil }
+        return localModelContextInfo?.loadedTokens
+    }
+
     func detectLocalModelContext() {
         guard let service, !isDetectingLocalContext else { return }
         let requestedSettings = settings.localModel
@@ -1058,9 +1069,11 @@ final class AppModel {
                 guard self.settings.localModel == requestedSettings else { return }
                 self.localModelContextInfo = info
                 self.localModelContextInfoSource = requestedSettings
-                self.localModelStatus = info.reportsAnything
+                self.localModelStatus = info.reportsContext
                     ? self.localized("The local service reported the model's context.")
-                    : self.localized("The local service does not report a context length for this model. Set the context window yourself.")
+                    : info.reasoningEffortLevels != nil
+                        ? self.localized("The local service reported reasoning effort capabilities.")
+                        : self.localized("The local service does not report a context length for this model. Set the context window yourself.")
             } catch {
                 guard self.settings.localModel == requestedSettings else { return }
                 self.localModelStatus = self.localized("Could not read the model's context.")
@@ -1108,7 +1121,8 @@ final class AppModel {
         return try await service.previewProjectContext(
             sessionID: sessionID,
             currentPrompt: currentPrompt,
-            settings: localSettings
+            settings: localSettings,
+            reportedLoadedContextTokens: localSettings == nil ? nil : detectedLocalLoadedContextTokens
         )
     }
 

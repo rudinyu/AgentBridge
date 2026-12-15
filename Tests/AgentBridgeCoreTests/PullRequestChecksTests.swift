@@ -353,10 +353,15 @@ final class PullRequestChecksTests: XCTestCase {
     }
 
     func testAnExcerptStaysWithinItsLimitWhateverTheLines() {
+        let repeatedAccent = String(repeating: "é", count: 900)
+        let mixedLines: [String] = (0..<3_000).map { index in
+            guard index % 5 == 0 else { return "" }
+            return "failed \(index) " + repeatedAccent
+        }
         let texts = [
             String(repeating: "error: 失敗 👩‍👩‍👧 ", count: 3_000),
             (0..<3_000).map { "error: \($0)" }.joined(separator: "\n"),
-            (0..<3_000).map { $0 % 5 == 0 ? "failed \($0) " + String(repeating: "é", count: 900) : "" }.joined(separator: "\n"),
+            mixedLines.joined(separator: "\n"),
             String(repeating: "\n", count: 9_000) + "x",
             (0..<3_000).map { $0 == 1_500 ? "##[error]stop" : "line \($0)" }.joined(separator: "\n")
         ]

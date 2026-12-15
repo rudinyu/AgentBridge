@@ -20,6 +20,10 @@ public struct LocalModelSettings: Codable, Equatable, Sendable {
     public var model: String
     public var contextWindowTokens: Int
     public var maxOutputTokens: Int
+    /// OpenAI-compatible local servers may support request-scoped reasoning
+    /// effort. Nil leaves the server's own default in effect. Ollama ignores
+    /// this setting because its native API has no equivalent.
+    public var reasoningEffort: String?
     /// How long Ollama keeps the model loaded after a request, in minutes:
     /// nil leaves Ollama's own default (5 minutes), and
     /// `keepLoadedUntilStopped` keeps it loaded until Ollama stops or unloads it.
@@ -39,7 +43,8 @@ public struct LocalModelSettings: Codable, Equatable, Sendable {
         model: String = "",
         contextWindowTokens: Int = 8_192,
         maxOutputTokens: Int = 1_024,
-        keepAliveMinutes: Int? = nil
+        keepAliveMinutes: Int? = nil,
+        reasoningEffort: String? = nil
     ) {
         self.backend = backend
         self.endpoint = endpoint
@@ -47,6 +52,25 @@ public struct LocalModelSettings: Codable, Equatable, Sendable {
         self.contextWindowTokens = contextWindowTokens
         self.maxOutputTokens = maxOutputTokens
         self.keepAliveMinutes = keepAliveMinutes
+        self.reasoningEffort = reasoningEffort
+    }
+
+    /// Levels shown when the endpoint does not advertise its own supported
+    /// choices. The server default remains the initial selection.
+    /// Conservative choices known to be useful with local reasoning templates.
+    /// Other values can be entered manually when the server does not advertise
+    /// capabilities; that choice is explicitly marked as unverified in the UI.
+    public static let commonReasoningEfforts = ["low", "high", "xhigh"]
+
+    /// Reasoning effort is a single short ASCII token so it can be safely
+    /// validated before it reaches a loopback server.
+    public static func isValidReasoningEffort(_ effort: String?) -> Bool {
+        guard let effort else { return true }
+        let bytes = Array(effort.utf8)
+        return (1...64).contains(bytes.count) && bytes.allSatisfy { byte in
+            (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90)
+                || (byte >= 97 && byte <= 122) || byte == 45 || byte == 95 || byte == 46
+        }
     }
 
     /// Whether `keepAliveMinutes` is unset, `keepLoadedUntilStopped`, or a
@@ -62,9 +86,36 @@ public struct LocalModelSettings: Codable, Equatable, Sendable {
               (1_024...131_072).contains(contextWindowTokens),
               (1...32_768).contains(maxOutputTokens),
               contextWindowTokens - maxOutputTokens > 512,
-              Self.isValidKeepAlive(keepAliveMinutes) else {
+              Self.isValidKeepAlive(keepAliveMinutes),
+              Self.isValidReasoningEffort(reasoningEffort) else {
             throw AgentBridgeError.invalidInput("Local model settings are invalid. Check the endpoint, model name, context window, and output limit.")
         }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case backend, endpoint, model, contextWindowTokens, maxOutputTokens, keepAliveMinutes, reasoningEffort
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        backend = try values.decode(LocalModelBackend.self, forKey: .backend)
+        endpoint = try values.decode(String.self, forKey: .endpoint)
+        model = try values.decode(String.self, forKey: .model)
+        contextWindowTokens = try values.decode(Int.self, forKey: .contextWindowTokens)
+        maxOutputTokens = try values.decode(Int.self, forKey: .maxOutputTokens)
+        keepAliveMinutes = try values.decodeIfPresent(Int.self, forKey: .keepAliveMinutes)
+        reasoningEffort = try values.decodeIfPresent(String.self, forKey: .reasoningEffort)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(backend, forKey: .backend)
+        try values.encode(endpoint, forKey: .endpoint)
+        try values.encode(model, forKey: .model)
+        try values.encode(contextWindowTokens, forKey: .contextWindowTokens)
+        try values.encode(maxOutputTokens, forKey: .maxOutputTokens)
+        try values.encodeIfPresent(keepAliveMinutes, forKey: .keepAliveMinutes)
+        try values.encodeIfPresent(reasoningEffort, forKey: .reasoningEffort)
     }
 }
 
@@ -78,14 +129,28 @@ public struct LocalModelContextInfo: Equatable, Sendable {
     public let loadedTokens: Int?
     /// Whether the model is loaded now; nil when the server does not say.
     public let isLoaded: Bool?
+    /// The exact reasoning-effort choices advertised by the server's chat
+    /// template. Nil means the server did not report this capability; an empty
+    /// array means it explicitly reported no selectable levels.
+    public let reasoningEffortLevels: [String]?
 
-    public init(modelMaximumTokens: Int?, loadedTokens: Int?, isLoaded: Bool?) {
+    public init(
+        modelMaximumTokens: Int?,
+        loadedTokens: Int?,
+        isLoaded: Bool?,
+        reasoningEffortLevels: [String]? = nil
+    ) {
         self.modelMaximumTokens = modelMaximumTokens
         self.loadedTokens = loadedTokens
         self.isLoaded = isLoaded
+        self.reasoningEffortLevels = reasoningEffortLevels
     }
 
-    public var reportsAnything: Bool { modelMaximumTokens != nil || loadedTokens != nil }
+    public var reportsAnything: Bool {
+        modelMaximumTokens != nil || loadedTokens != nil || reasoningEffortLevels != nil
+    }
+
+    public var reportsContext: Bool { modelMaximumTokens != nil || loadedTokens != nil }
 
     /// The largest context the App accepts.
     public static let settingsRange = 1_024...131_072

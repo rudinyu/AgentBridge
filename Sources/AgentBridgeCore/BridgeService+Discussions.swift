@@ -56,7 +56,8 @@ extension BridgeService {
     public func previewDiscussionContext(
         id: UUID,
         currentPrompt: String,
-        settings: LocalModelSettings? = nil
+        settings: LocalModelSettings? = nil,
+        reportedLoadedContextTokens: Int? = nil
     ) throws -> ContextCompressionPreview {
         let record = try rawDiscussion(id: id)
         let profile = try requireDiscussionProfile(record)
@@ -66,9 +67,10 @@ extension BridgeService {
             currentTurnID: nil,
             destinationProfile: profile,
             currentPrompt: cleanedPrompt,
-            localSettings: settings
+            localSettings: settings,
+            reportedLoadedContextTokens: reportedLoadedContextTokens
         )
-        let token = "discussion:\(record.id.uuidString.lowercased()):\(record.revision):\(profile.id.uuidString.lowercased()):\(settings?.contextWindowTokens ?? 0):\(settings?.maxOutputTokens ?? 0)"
+        let token = "discussion:\(record.id.uuidString.lowercased()):\(record.revision):\(profile.id.uuidString.lowercased()):\(settings?.contextWindowTokens ?? 0):\(settings?.maxOutputTokens ?? 0):\(reportedLoadedContextTokens ?? 0)"
         return ContextCompressionPreview(compressedContext: compression, stalenessToken: token)
     }
 
@@ -76,7 +78,8 @@ extension BridgeService {
     public func previewProjectContext(
         sessionID: UUID,
         currentPrompt: String,
-        settings: LocalModelSettings? = nil
+        settings: LocalModelSettings? = nil,
+        reportedLoadedContextTokens: Int? = nil
     ) async throws -> ContextCompressionPreview {
         let session = try loadSession(sessionID)
         let profile = try requireBoundProfile(for: session, allowUnselected: true)
@@ -90,9 +93,10 @@ extension BridgeService {
             session: session,
             profile: profile,
             includeMemory: profile.allowsSharedMemory,
-            localSettings: settings
+            localSettings: settings,
+            reportedLoadedContextTokens: reportedLoadedContextTokens
         )
-        let token = "session:\(session.id.uuidString.lowercased()):\(session.snapshotCommit):\(profile.id.uuidString.lowercased()):\(settings?.contextWindowTokens ?? 0):\(settings?.maxOutputTokens ?? 0)"
+        let token = "session:\(session.id.uuidString.lowercased()):\(session.snapshotCommit):\(profile.id.uuidString.lowercased()):\(settings?.contextWindowTokens ?? 0):\(settings?.maxOutputTokens ?? 0):\(reportedLoadedContextTokens ?? 0)"
         return ContextCompressionPreview(compressedContext: compression, stalenessToken: token)
     }
 
@@ -687,7 +691,8 @@ extension BridgeService {
         currentTurnID: UUID?,
         destinationProfile: AccountProfile,
         currentPrompt: String,
-        localSettings: LocalModelSettings? = nil
+        localSettings: LocalModelSettings? = nil,
+        reportedLoadedContextTokens: Int? = nil
     ) throws -> CompressedContext {
         var eligible: [ContextCompressionTurn] = []
         if destinationProfile.allowsSharedMemory {
@@ -719,7 +724,8 @@ extension BridgeService {
         }
         let policy = try contextCompressionPolicy(
             currentPrompt: currentPrompt,
-            localSettings: localSettings ?? (destinationProfile.provider == .local ? store.loadSettings().localModel : nil)
+            localSettings: localSettings ?? (destinationProfile.provider == .local ? store.loadSettings().localModel : nil),
+            reportedLoadedContextTokens: reportedLoadedContextTokens
         )
         return ContextCompressor.compress(
             turns: eligible,

@@ -360,7 +360,8 @@ extension BridgeService {
         profile: AccountProfile,
         includeMemory: Bool,
         localSettings: LocalModelSettings? = nil,
-        reservedLocalInputBytes: Int = 0
+        reservedLocalInputBytes: Int = 0,
+        reportedLoadedContextTokens: Int? = nil
     ) throws -> CompressedContext {
         let scope = try memoryScope(for: session)
         let memoryAllowed = includeMemory && profile.allowsSharedMemory
@@ -422,7 +423,8 @@ extension BridgeService {
         let policy = try contextCompressionPolicy(
             currentPrompt: currentPrompt,
             localSettings: budgetSettings,
-            reservedLocalInputBytes: reservedLocalInputBytes
+            reservedLocalInputBytes: reservedLocalInputBytes,
+            reportedLoadedContextTokens: reportedLoadedContextTokens
         )
         return ContextCompressor.compress(
             turns: turns,
@@ -445,12 +447,16 @@ extension BridgeService {
     func contextCompressionPolicy(
         currentPrompt: String,
         localSettings: LocalModelSettings?,
-        reservedLocalInputBytes: Int = 0
+        reservedLocalInputBytes: Int = 0,
+        reportedLoadedContextTokens: Int? = nil
     ) throws -> ContextCompressionPolicy {
         if let localSettings {
             // Bytes set aside for the repository's AGENTS.md come out of the
             // history allowance, never below half of the whole budget.
-            let budget = try localContextInputByteBudget(localSettings)
+            let budget = try localContextInputByteBudget(
+                localSettings,
+                reportedLoadedContextTokens: reportedLoadedContextTokens
+            )
             return ContextCompressionPolicy(
                 maximumInputBytes: budget - min(max(0, reservedLocalInputBytes), budget / 2),
                 recentTurnCount: 6
@@ -465,9 +471,18 @@ extension BridgeService {
     /// The UTF-8 input bytes a local request may use: the remaining token budget
     /// after the output reserve and a safety margin. This is a conservative
     /// planning proxy, never an exact tokenizer count.
-    func localContextInputByteBudget(_ localSettings: LocalModelSettings) throws -> Int {
+    func localContextInputByteBudget(
+        _ localSettings: LocalModelSettings,
+        reportedLoadedContextTokens: Int? = nil
+    ) throws -> Int {
         try LocalModelClient.validateSettings(localSettings)
-        let availableTokens = localSettings.contextWindowTokens - localSettings.maxOutputTokens - 512
+        // When detection reported a loaded OpenAI-compatible context, keep this
+        // byte cap inside that allocated window even before settings are updated.
+        let loadedContext = reportedLoadedContextTokens.flatMap { (1...10_000_000).contains($0) ? $0 : nil }
+        let contextWindow = localSettings.backend == .openAICompatible
+            ? min(localSettings.contextWindowTokens, loadedContext ?? localSettings.contextWindowTokens)
+            : localSettings.contextWindowTokens
+        let availableTokens = contextWindow - localSettings.maxOutputTokens - 512
         guard availableTokens > 0 else {
             throw AgentBridgeError.invalidInput("The selected local context window is too small to reserve output space and safety margin. Increase the context window or lower the output reserve.")
         }

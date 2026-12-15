@@ -23,6 +23,11 @@ extension AgentBridgeCLI {
             print("Model: \(local.model.isEmpty ? "not set" : local.model)")
             print("Context window: \(local.contextWindowTokens) tokens")
             print("Output reserve: \(local.maxOutputTokens) tokens")
+            if local.backend == .openAICompatible {
+                print("Reasoning effort: \(local.reasoningEffort ?? "server default (no override)")")
+            } else if let effort = local.reasoningEffort {
+                print("Reasoning effort: \(effort) (stored, not sent to Ollama)")
+            }
             print("Keep loaded: \(localKeepAliveDescription(local))")
         case "configure":
             try await localModelConfigure(arguments, service: service)
@@ -70,14 +75,24 @@ extension AgentBridgeCLI {
         }
     }
 
-    static func printContextCompressionPreview(_ preview: ContextCompressionPreview, settings: LocalModelSettings) {
+    static func printContextCompressionPreview(
+        _ preview: ContextCompressionPreview,
+        settings: LocalModelSettings,
+        reportedLoadedContextTokens: Int? = nil
+    ) {
         let report = preview.report
         let estimatedTokens = Int((Double(report.sentBytes) / 2.0).rounded(.up))
-        let estimatedBudget = max(0, settings.contextWindowTokens - settings.maxOutputTokens - 512)
+        let contextWindow = settings.backend == .openAICompatible
+            ? min(settings.contextWindowTokens, reportedLoadedContextTokens ?? settings.contextWindowTokens)
+            : settings.contextWindowTokens
+        let byteBudget = max(0, contextWindow - settings.maxOutputTokens - 512)
         print("Local context preview")
         print("Bytes (original / to be sent): \(report.originalInputBytes) / \(report.sentBytes)")
         print("Input estimated from UTF-8 bytes: about \(estimatedTokens) tokens; this is not an exact tokenizer count.")
-        print("Estimated input budget: about \(estimatedBudget) tokens (\(settings.maxOutputTokens) reserved for output, plus a 512-token safety margin); this is a byte-based estimate, not an exact tokenizer count.")
+        print("Context compression byte cap: about \(byteBudget) UTF-8 bytes (\(settings.maxOutputTokens) reserved for output, plus a 512-token safety margin); this is conservative and not an exact tokenizer count.")
+        if settings.backend == .openAICompatible, let reportedLoadedContextTokens {
+            print("Preview context limit: the smaller of the configured \(settings.contextWindowTokens) and detected loaded \(reportedLoadedContextTokens) tokens.")
+        }
         print("Turns: source \(report.originalTurnCount) · recent verbatim \(report.recentVerbatimCount) · omitted \(report.omittedTurnCount) · history excerpt sources \(report.excerptSourceIDs.count)")
         if report.refusalReason != nil {
             print("Needs adjusting before it can be sent: the full current prompt, pinned notes and protected history cannot safely fit the available budget. Shorten the prompt or notes, or raise the local model's context window; no request will be sent.")
@@ -115,7 +130,7 @@ extension AgentBridgeCLI {
 
     static func localModelConfigure(_ arguments: [String], service: BridgeService) async throws {
         guard arguments.count > 1 else {
-            throw AgentBridgeError.invalidInput("Usage: agentbridge local configure --backend ollama|openai-compatible --endpoint URL --model NAME [--context-window TOKENS] [--max-output TOKENS] [--keep-alive MINUTES|forever|default]")
+            throw AgentBridgeError.invalidInput("Usage: agentbridge local configure --backend ollama|openai-compatible --endpoint URL --model NAME [--context-window TOKENS] [--max-output TOKENS] [--reasoning-effort default|LEVEL] [--keep-alive MINUTES|forever|default]")
         }
         let bridgeSettings = try service.settings()
         var local = bridgeSettings.localModel
@@ -151,6 +166,9 @@ extension AgentBridgeCLI {
                     throw AgentBridgeError.invalidInput("--max-output must be a positive token count.")
                 }
                 local.maxOutputTokens = parsed
+            case "--reasoning-effort":
+                let value = try nextOptionValue(option, arguments: arguments, index: &index)
+                local.reasoningEffort = value == "default" ? nil : value
             case "--keep-alive":
                 let value = try nextOptionValue(option, arguments: arguments, index: &index)
                 switch value {
@@ -175,7 +193,13 @@ extension AgentBridgeCLI {
               local.contextWindowTokens - local.maxOutputTokens > 512 else {
             throw AgentBridgeError.invalidInput("The context window must be 1,024–131,072 tokens, the output reserve must be 1–32,768 tokens, and at least 513 tokens must remain beyond the output reserve for input and a safety margin.")
         }
+        if seen.contains("--reasoning-effort"), local.backend == .ollama, local.reasoningEffort != nil {
+            throw AgentBridgeError.invalidInput("Reasoning effort is available only for OpenAI-compatible local endpoints; Ollama's native request has no equivalent.")
+        }
         try service.updateSettings { $0.localModel = local }
+        if local.backend == .openAICompatible, let effort = local.reasoningEffort {
+            print("Reasoning effort \(effort) will be sent per request. Unless `agentbridge local context` reports it, support is unverified and the server may ignore or reject it.")
+        }
         if local.keepAliveMinutes != nil, local.backend != .ollama {
             print("Note: the keep-loaded time is sent to Ollama only; OpenAI-compatible servers such as LM Studio manage it themselves.")
         }
@@ -202,6 +226,11 @@ extension AgentBridgeCLI {
         print("Configured context window: \(settings.contextWindowTokens) tokens")
         if settings.backend == .openAICompatible {
             print("An OpenAI-compatible server keeps the context it loaded the model with; Local requests are refused when the configured window is larger.")
+            if let levels = info.reasoningEffortLevels {
+                print("Server-reported reasoning effort levels: \(levels.isEmpty ? "none" : levels.joined(separator: ", "))")
+            } else {
+                print("Reasoning effort levels: not reported. Server default is safest; a manually selected level may be ignored or rejected.")
+            }
         } else {
             print("Ollama uses the configured context window for each request (num_ctx).")
         }
@@ -237,15 +266,31 @@ extension AgentBridgeCLI {
             throw AgentBridgeError.invalidInput("The prompt cannot be empty.")
         }
         let settings = try service.settings().localModel
+        let reportedLoadedContextTokens: Int?
+        if settings.backend == .openAICompatible {
+            reportedLoadedContextTokens = try? await service.localModelContextInfo(settings: settings).loadedTokens
+        } else {
+            reportedLoadedContextTokens = nil
+        }
         let preview: ContextCompressionPreview
         switch target {
         case "discussion":
-            preview = try service.previewDiscussionContext(id: id, currentPrompt: prompt, settings: settings)
+            preview = try service.previewDiscussionContext(
+                id: id,
+                currentPrompt: prompt,
+                settings: settings,
+                reportedLoadedContextTokens: reportedLoadedContextTokens
+            )
         case "project":
-            preview = try await service.previewProjectContext(sessionID: id, currentPrompt: prompt, settings: settings)
+            preview = try await service.previewProjectContext(
+                sessionID: id,
+                currentPrompt: prompt,
+                settings: settings,
+                reportedLoadedContextTokens: reportedLoadedContextTokens
+            )
         default:
             throw AgentBridgeError.invalidInput("The preview target must be discussion or project.")
         }
-        printContextCompressionPreview(preview, settings: settings)
+        printContextCompressionPreview(preview, settings: settings, reportedLoadedContextTokens: reportedLoadedContextTokens)
     }
 }

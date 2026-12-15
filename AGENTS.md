@@ -1,5 +1,10 @@
 # AgentBridge project instructions
 
+## Validation and CI
+
+- Local validation is the source of truth for this project. Use the executable `.codex/ci.sh` for local builds and tests, and report the results and any explicitly authorized verification gaps.
+- The GitHub Actions workflow has known bugs. Do not trigger GitHub CI or require GitHub CI results before committing, merging, or handing off work; use local validation results instead.
+
 ## Required model for code changes
 
 The model rule depends on which vendor's agent is doing the work. Identify the vendor of the current agent first, then follow only that section. A rule for one vendor never requires an agent from another vendor to delegate to, or switch to, a model it cannot run.

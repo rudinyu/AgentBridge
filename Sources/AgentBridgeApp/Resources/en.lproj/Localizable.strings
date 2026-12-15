@@ -2493,3 +2493,16 @@
 "value.file.typeChanged" = "type changed";
 "value.file.untracked" = "added";
 "value.file.unknown" = "unknown";
+"Server default" = "Server default";
+"Unsupported selection: %@" = "Unsupported selection: %@";
+"Reasoning choices come from the local server's reported chat-template capabilities. Server default sends no reasoning_effort field." = "Reasoning choices come from the local server's reported chat-template capabilities. Server default sends no reasoning_effort field.";
+"The local server did not report supported reasoning levels. Server default is safest; common choices are sent per request and may be ignored or rejected. A custom level is also unverified." = "The local server did not report supported reasoning levels. Server default is safest; common choices are sent per request and may be ignored or rejected. A custom level is also unverified.";
+"Custom level (unverified)" = "Custom level (unverified)";
+"A custom effort value is sent without server capability validation and may be ignored or rejected." = "A custom effort value is sent without server capability validation and may be ignored or rejected.";
+"The local service reported reasoning effort capabilities." = "The local service reported reasoning effort capabilities.";
+"Server-reported reasoning effort levels: %@" = "Server-reported reasoning effort levels: %@";
+"Context compression is capped at about %@ UTF-8 bytes after reserving %@ output tokens and a 512-token safety margin. Byte counts are a conservative planning limit, not an exact tokenizer count." = "Context compression is capped at about %@ UTF-8 bytes after reserving %@ output tokens and a 512-token safety margin. Byte counts are a conservative planning limit, not an exact tokenizer count.";
+"This preview uses the detected loaded context of %@ tokens." = "This preview uses the detected loaded context of %@ tokens.";
+"This Local server loaded the model with %@ tokens of context. Requests are refused if the configured window is larger; lower it, or reload the model with a longer context." = "This Local server loaded the model with %@ tokens of context. Requests are refused if the configured window is larger; lower it, or reload the model with a longer context.";
+"OpenAI-compatible servers keep the context they loaded. A reported loaded value is used for the suggestion and context preview; reload the model with a longer context to increase it." = "OpenAI-compatible servers keep the context they loaded. A reported loaded value is used for the suggestion and context preview; reload the model with a longer context to increase it.";
+"The selected reasoning effort is not supported by the local server's chat template. Available server-reported levels: %@. Choose Server default or a server-reported level." = "The selected reasoning effort is not supported by the local server's chat template. Available server-reported levels: %@. Choose Server default or a server-reported level.";

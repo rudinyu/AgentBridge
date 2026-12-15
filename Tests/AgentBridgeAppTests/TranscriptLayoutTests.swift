@@ -70,8 +70,17 @@ final class TranscriptLayoutTests: XCTestCase {
         view as? AttachmentAwareTextView ?? view.subviews.lazy.compactMap { self.composer(in: $0) }.first
     }
 
+    private func modernAXValue(_ element: NSObject, selector: Selector) -> Any? {
+        guard element.responds(to: selector) else { return nil }
+        return element.perform(selector)?.takeUnretainedValue()
+    }
+
     private func texts(in host: NSView) -> [String] {
-        elements(in: host).compactMap { $0.accessibilityAttributeValue(.value) as? String }
+        elements(in: host).compactMap { element in
+            guard let value = modernAXValue(element, selector: #selector(NSAccessibilityProtocol.accessibilityValue)) else { return nil }
+            if let string = value as? String { return string }
+            return (value as? NSAttributedString)?.string
+        }
     }
 
     /// In front but nearly invisible: a window that is not on screen is not laid
