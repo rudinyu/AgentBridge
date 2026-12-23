@@ -1,9 +1,8 @@
 name: CI
 
+# Manual only: local CI (.codex/ci.sh) is the check used before merging.
+# Start this workflow by hand when a run on a GitHub macOS runner is wanted.
 on:
-  pull_request:
-  push:
-    branches: [master]
   workflow_dispatch:
 
 permissions:
