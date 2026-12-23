@@ -40,6 +40,10 @@ struct ComposerTextView: NSViewRepresentable {
         textView.onImages = { context.coordinator.parent.onImages($0) }
         textView.onSubmit = { context.coordinator.parent.onSubmit() }
         textView.string = text
+        textView.isEditable = isEditable
+        // A composer is made when a chat is selected or created, so the user
+        // can type at once. Later updates reuse it and never ask for focus.
+        textView.requestInitialFocus()
         scrollView.documentView = textView
         return scrollView
     }
@@ -77,6 +81,37 @@ final class AttachmentAwareTextView: NSTextView {
     var onImages: (([PendingImageAttachment]) -> Void)?
     var onSubmit: (() -> Void)?
     var placeholderString: String = ""
+    private var wantsInitialFocus = false
+
+    /// Takes keyboard focus once, when the view is in a window. The request is
+    /// dropped, not kept for later, if the view cannot be typed in or a sheet
+    /// is open by then: focus must not move while the user is doing something else.
+    func requestInitialFocus() {
+        wantsInitialFocus = true
+        scheduleInitialFocus()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        scheduleInitialFocus()
+    }
+
+    /// Waits for the current SwiftUI update to finish, because moving focus
+    /// ends editing elsewhere, which can write to view state.
+    private func scheduleInitialFocus() {
+        guard wantsInitialFocus, window != nil else { return }
+        DispatchQueue.main.async { [weak self] in self?.takeInitialFocus() }
+    }
+
+    private func takeInitialFocus() {
+        guard wantsInitialFocus, let window else { return }
+        wantsInitialFocus = false
+        guard isEditable, window.attachedSheet == nil, window.firstResponder !== self,
+              window.makeFirstResponder(self) else { return }
+        let end = NSRange(location: (string as NSString).length, length: 0)
+        setSelectedRange(end)
+        scrollRangeToVisible(end)
+    }
 
     override func keyDown(with event: NSEvent) {
         let isReturn = event.keyCode == 36 || event.keyCode == 76
@@ -93,23 +128,42 @@ final class AttachmentAwareTextView: NSTextView {
         super.paste(sender)
     }
 
+    /// A plain text view cannot read raw image data, so AppKit would disable
+    /// Paste for a copied screenshot and ⌘V would never reach `paste(_:)`.
+    /// `validateMenuItem(_:)` asks this method too.
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(NSText.paste(_:)), acceptsImages(from: .general) { return true }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    /// `NSTextView` registers for image drags but refuses raw image data here,
+    /// and then `performDragOperation(_:)` is never called.
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let superAccepts = super.prepareForDragOperation(sender)
+        return superAccepts || acceptsImages(from: sender.draggingPasteboard)
+    }
+
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         if handleImages(from: sender.draggingPasteboard) { return true }
         return super.performDragOperation(sender)
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        if ImageAttachmentEncoder.pasteboardHasImages(sender.draggingPasteboard) { return .copy }
+        if acceptsImages(from: sender.draggingPasteboard) { return .copy }
         return super.draggingEntered(sender)
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        if ImageAttachmentEncoder.pasteboardHasImages(sender.draggingPasteboard) { return .copy }
+        if acceptsImages(from: sender.draggingPasteboard) { return .copy }
         return super.draggingUpdated(sender)
     }
 
+    private func acceptsImages(from pasteboard: NSPasteboard) -> Bool {
+        isEditable && ImageAttachmentEncoder.pasteboardHasImages(pasteboard)
+    }
+
     private func handleImages(from pasteboard: NSPasteboard) -> Bool {
-        guard isEditable, ImageAttachmentEncoder.pasteboardHasImages(pasteboard) else { return false }
+        guard acceptsImages(from: pasteboard) else { return false }
         let images = ImageAttachmentEncoder.attachments(from: pasteboard)
         guard !images.isEmpty else { return false }
         onImages?(images)
