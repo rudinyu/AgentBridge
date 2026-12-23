@@ -6,15 +6,27 @@ public enum ProviderCommandBuilder {
     /// Builds a disposable Codex conversation outside any Git project. The
     /// working directory is an empty AgentBridge-owned directory, and no MCP
     /// servers, project instructions, Skills, or resume ID are supplied.
+    ///
+    /// `imagePaths` are attached with `--image=<path>`. Each must be an
+    /// absolute path without a comma, since Codex splits the value on commas;
+    /// callers copy images to AgentBridge-named files first.
     public static func codexDiscussionArguments(
         workspacePath: String,
-        modelChoice: ProviderModelChoice = .cliDefault
+        modelChoice: ProviderModelChoice = .cliDefault,
+        imagePaths: [String] = []
     ) throws -> [String] {
-        try [
+        try ChatImagePayload.validateCount(imagePaths.count)
+        for path in imagePaths {
+            guard path.hasPrefix("/"), !path.contains(","), !path.contains("\0"), !path.contains("\n") else {
+                throw AgentBridgeError.invalidInput("An attached image path is not safe to pass to Codex.")
+            }
+        }
+        return try [
             "--no-daemon",
             "--disable", "hooks", "--disable", "plugins", "--disable", "apps",
             "--disable", "skill_mcp_dependency_install", "--disable", "in_app_browser",
-            "--sandbox", "read-only", "--cd", workspacePath, "exec",
+            "--sandbox", "read-only", "--cd", workspacePath, "exec"
+        ] + imagePaths.map { "--image=\($0)" } + [
             "--skip-git-repo-check", "--ephemeral",
             "--json", "--ignore-user-config", "--ignore-rules",
             "-c", "forced_login_method=\"chatgpt\"",
@@ -31,15 +43,45 @@ public enum ProviderCommandBuilder {
 
     /// Builds a Claude subscription conversation without persistent vendor
     /// history or any built-in, MCP, browser, or slash-command tools.
-    public static func claudeDiscussionArguments(modelChoice: ProviderModelChoice = .cliDefault) throws -> [String] {
+    ///
+    /// With `streamJSONInput`, the prompt arrives on standard input as one
+    /// stream-json user message (see `claudeStreamJSONUserMessage`), which is
+    /// how images reach Claude while every tool stays disabled.
+    public static func claudeDiscussionArguments(
+        modelChoice: ProviderModelChoice = .cliDefault,
+        streamJSONInput: Bool = false
+    ) throws -> [String] {
         try [
             "--print", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
             "--permission-mode", "dontAsk", "--permission-prompts", "none", "--restricted", "--safe-mode",
             "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}",
             "--disable-slash-commands", "--no-chrome",
             "--settings", "{\"disableAllHooks\":true,\"apiKeyHelper\":\"\",\"forceLoginMethod\":\"claudeai\"}",
-            "--tools", "", "--no-session-persistence", "--input-format", "text"
+            "--tools", "", "--no-session-persistence", "--input-format", streamJSONInput ? "stream-json" : "text"
         ] + claudeModelArguments(modelChoice)
+    }
+
+    /// One newline-terminated stream-json user message carrying the prompt
+    /// text and base64 image blocks.
+    public static func claudeStreamJSONUserMessage(prompt: String, images: [ChatImagePayload]) throws -> Data {
+        try ChatImagePayload.validateCount(images.count)
+        let content: [[String: Any]] = images.map {
+            [
+                "type": "image",
+                "source": ["type": "base64", "media_type": $0.mediaType.rawValue, "data": $0.base64]
+            ]
+        } + [["type": "text", "text": prompt]]
+        let message: [String: Any] = [
+            "type": "user",
+            "message": ["role": "user", "content": content]
+        ]
+        do {
+            var data = try JSONSerialization.data(withJSONObject: message, options: [.sortedKeys, .withoutEscapingSlashes])
+            data.append(0x0A)
+            return data
+        } catch {
+            throw AgentBridgeError.invalidInput("Could not encode the message with its images.")
+        }
     }
 
     public static func codexRunArguments(

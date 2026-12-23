@@ -299,6 +299,7 @@ public final class ProviderAdapter: Sendable {
         provider: AgentProvider,
         discussionWorkspaceURL: URL,
         prompt: String,
+        images: [ChatImagePayload] = [],
         executableURL: URL,
         environment: [String: String],
         cancellationRequestURL: URL?,
@@ -306,15 +307,35 @@ public final class ProviderAdapter: Sendable {
         onProgress: (@Sendable (String) -> Void)? = nil,
         cancellation: CancellationFlag = CancellationFlag()
     ) async throws -> (ProcessResult, ProviderOutput) {
+        try ChatImagePayload.validateCount(images.count)
         let arguments: [String]
+        var standardInput = Data(prompt.utf8)
         switch provider {
         case .codex:
+            // Codex reads images from files, so they are copied into the
+            // run's private, disposable working folder under fixed names.
+            var imagePaths: [String] = []
+            for (index, image) in images.enumerated() {
+                let url = discussionWorkspaceURL.appendingPathComponent(
+                    "attached-image-\(index + 1).\(image.mediaType.fileExtension)",
+                    isDirectory: false
+                )
+                try ChatAttachmentStore.writeNewPrivateFile(image.data, to: url)
+                imagePaths.append(url.path)
+            }
             arguments = try ProviderCommandBuilder.codexDiscussionArguments(
                 workspacePath: discussionWorkspaceURL.path,
-                modelChoice: modelChoice
+                modelChoice: modelChoice,
+                imagePaths: imagePaths
             )
         case .claude:
-            arguments = try ProviderCommandBuilder.claudeDiscussionArguments(modelChoice: modelChoice)
+            arguments = try ProviderCommandBuilder.claudeDiscussionArguments(
+                modelChoice: modelChoice,
+                streamJSONInput: !images.isEmpty
+            )
+            if !images.isEmpty {
+                standardInput = try ProviderCommandBuilder.claudeStreamJSONUserMessage(prompt: prompt, images: images)
+            }
         case .local:
             throw AgentBridgeError.sessionMismatch("Local models use a direct local HTTP connection and do not launch a CLI.")
         }
@@ -333,7 +354,7 @@ public final class ProviderAdapter: Sendable {
             arguments: arguments,
             environment: environment,
             workingDirectoryURL: discussionWorkspaceURL,
-            standardInput: Data(prompt.utf8),
+            standardInput: standardInput,
             timeout: 300,
             outputLimit: 1_048_576,
             cancellationRequestURL: cancellationRequestURL,

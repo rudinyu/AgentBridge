@@ -24,6 +24,8 @@ public struct DiscussionTurn: Codable, Equatable, Identifiable, Sendable {
     public var isShareable: Bool
     public let userText: String
     public var assistantText: String?
+    /// Images sent with this turn. Older transcripts have none.
+    public let attachments: [ChatAttachment]
 
     public init(
         id: UUID = UUID(),
@@ -33,7 +35,8 @@ public struct DiscussionTurn: Codable, Equatable, Identifiable, Sendable {
         sourceSharedMemoryConsent: Bool,
         isShareable: Bool,
         userText: String,
-        assistantText: String? = nil
+        assistantText: String? = nil,
+        attachments: [ChatAttachment] = []
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -43,6 +46,40 @@ public struct DiscussionTurn: Codable, Equatable, Identifiable, Sendable {
         self.isShareable = isShareable
         self.userText = userText
         self.assistantText = assistantText
+        self.attachments = attachments
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, timestamp, provider, accountProfileID, sourceSharedMemoryConsent, isShareable
+        case userText, assistantText, attachments
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        timestamp = try container.decode(Date.self, forKey: .timestamp)
+        provider = try container.decode(AgentProvider.self, forKey: .provider)
+        accountProfileID = try container.decode(UUID.self, forKey: .accountProfileID)
+        sourceSharedMemoryConsent = try container.decode(Bool.self, forKey: .sourceSharedMemoryConsent)
+        isShareable = try container.decode(Bool.self, forKey: .isShareable)
+        userText = try container.decode(String.self, forKey: .userText)
+        assistantText = try container.decodeIfPresent(String.self, forKey: .assistantText)
+        attachments = try container.decodeIfPresent([ChatAttachment].self, forKey: .attachments) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(timestamp, forKey: .timestamp)
+        try container.encode(provider, forKey: .provider)
+        try container.encode(accountProfileID, forKey: .accountProfileID)
+        try container.encode(sourceSharedMemoryConsent, forKey: .sourceSharedMemoryConsent)
+        try container.encode(isShareable, forKey: .isShareable)
+        try container.encode(userText, forKey: .userText)
+        try container.encodeIfPresent(assistantText, forKey: .assistantText)
+        if !attachments.isEmpty {
+            try container.encode(attachments, forKey: .attachments)
+        }
     }
 }
 

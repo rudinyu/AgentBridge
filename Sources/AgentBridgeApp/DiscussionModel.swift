@@ -2,6 +2,15 @@ import AgentBridgeCore
 import Foundation
 import Observation
 
+/// What the user has composed in one chat and not sent. It is kept in memory
+/// only, so it survives switching chats but never reaches the disk.
+struct DiscussionDraft: Equatable {
+    var text = ""
+    var images: [PendingImageAttachment] = []
+    /// The user turned off sharing for the next turns of this chat.
+    var isKeptPrivate = false
+}
+
 /// Chat-first discussions: the list, the selected chat, the target for a new
 /// chat, sending and cancelling messages, and project handoffs. Settings,
 /// account profiles and the project session stay on `AppModel`, read
@@ -19,6 +28,7 @@ final class DiscussionModel {
     var discussionProfilePreferences: [AgentProvider: UUID] = [:]
     /// The chat the user asked to remove, waiting for confirmation.
     var discussionPendingRemoval: DiscussionRecord?
+    private(set) var discussionDrafts: [UUID: DiscussionDraft] = [:]
     @ObservationIgnored private var discussionCancellationFlags: [UUID: CancellationFlag] = [:]
     @ObservationIgnored private var hasInitializedNewDiscussionTarget = false
 
@@ -64,6 +74,10 @@ final class DiscussionModel {
     func applyDiscussions(_ result: Result<[DiscussionRecord], Error>) {
         do {
             discussions = try result.get()
+            let remainingIDs = Set(discussions.map(\.id))
+            if discussionDrafts.keys.contains(where: { !remainingIDs.contains($0) }) {
+                discussionDrafts = discussionDrafts.filter { remainingIDs.contains($0.key) }
+            }
             if let selectedDiscussionID,
                !discussions.contains(where: { $0.id == selectedDiscussionID }) {
                 self.selectedDiscussionID = nil
@@ -148,6 +162,8 @@ final class DiscussionModel {
         do {
             let discussion = try service.setDiscussionTarget(id: id, provider: provider, accountProfileID: profileID)
             replaceDiscussion(discussion)
+            // Another account has its own sharing consent to start from.
+            updateDraft(for: id) { $0.isKeptPrivate = false }
             discussionProfilePreferences[provider] = profileID
             persistDiscussionProfilePreferences()
             discussionProgress.removeValue(forKey: id)
@@ -185,9 +201,70 @@ final class DiscussionModel {
         persistDiscussionProfilePreferences()
     }
 
+    func draft(for id: UUID) -> DiscussionDraft {
+        discussionDrafts[id] ?? DiscussionDraft()
+    }
+
+    /// Changes the draft of chat `id`, whichever chat is selected. A chat that
+    /// has been removed gets no new draft.
+    func updateDraft(for id: UUID, _ change: (inout DiscussionDraft) -> Void) {
+        guard discussions.contains(where: { $0.id == id }) else { return }
+        var draft = draft(for: id)
+        change(&draft)
+        discussionDrafts[id] = draft == DiscussionDraft() ? nil : draft
+    }
+
+    /// Adds images to the draft of chat `id`, up to the limit per message.
+    func addDraftImages(_ images: [PendingImageAttachment], to id: UUID) {
+        let limit = ChatImagePayload.maximumImagesPerTurn
+        let room = max(0, limit - draft(for: id).images.count)
+        if images.count > room {
+            app.errorMessage = app.localizedFormat("A message can carry at most %@ images.", String(limit))
+        }
+        updateDraft(for: id) { $0.images.append(contentsOf: images.prefix(room)) }
+    }
+
+    /// Whether the next turn of `discussion` may be shared: the account has to
+    /// allow it and the user must not have turned it off in this chat.
+    func nextTurnIsShareable(in discussion: DiscussionRecord) -> Bool {
+        !draft(for: discussion.id).isKeptPrivate
+            && app.profileAllowsSharedMemory(provider: discussion.provider, profileID: discussion.accountProfileID)
+    }
+
+    /// Sends `sent`, the draft of chat `id` when the user pressed Send, as
+    /// `message`. On success what was sent leaves that chat's draft, even when
+    /// another chat is selected by then; on failure the draft is kept.
+    func sendDraft(
+        _ sent: DiscussionDraft,
+        as message: String,
+        in id: UUID,
+        onCompletion: @escaping @MainActor (Bool) -> Void = { _ in }
+    ) {
+        sendDiscussionMessage(
+            id: id,
+            prompt: message,
+            images: sent.images.map(\.data),
+            isShareable: !sent.isKeptPrivate
+        ) { [weak self] succeeded in
+            if succeeded { self?.clearSentDraft(sent, in: id) }
+            onCompletion(succeeded)
+        }
+    }
+
+    /// Takes what was sent out of the draft of chat `id`, keeping text or
+    /// images that were changed or added since.
+    private func clearSentDraft(_ sent: DiscussionDraft, in id: UUID) {
+        let sentImageIDs = Set(sent.images.map(\.id))
+        updateDraft(for: id) { draft in
+            if draft.text == sent.text { draft.text = "" }
+            draft.images.removeAll { sentImageIDs.contains($0.id) }
+        }
+    }
+
     func sendDiscussionMessage(
         id: UUID,
         prompt: String,
+        images: [Data] = [],
         isShareable: Bool,
         onCompletion: @escaping @MainActor (Bool) -> Void
     ) {
@@ -244,6 +321,7 @@ final class DiscussionModel {
                 _ = try await service.sendDiscussionMessage(
                     id: id,
                     prompt: message,
+                    images: images,
                     isShareable: isShareable && hasConsent,
                     cancellation: cancellation
                 ) { [weak self] progress in
@@ -379,6 +457,7 @@ final class DiscussionModel {
             try service.removeDiscussion(id: discussion.id)
             if selectedDiscussionID == discussion.id { selectedDiscussionID = nil }
             discussionProgress[discussion.id] = nil
+            discussionDrafts[discussion.id] = nil
             discussionCancellationFlags[discussion.id] = nil
             app.status = "Removed the chat. Project sessions made from it are kept."
         } catch {
@@ -468,5 +547,11 @@ final class DiscussionModel {
     /// Connects this model to the `AppModel` that owns it; called once from `AppModel.init`.
     func attach(to app: AppModel) {
         owner = app
+    }
+}
+
+extension DiscussionModel {
+    func attachmentURL(discussionID: UUID, attachment: ChatAttachment) -> URL? {
+        app.service?.discussionAttachmentURL(discussionID: discussionID, attachment: attachment)
     }
 }

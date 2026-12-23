@@ -14,6 +14,7 @@ public final class BridgeService: @unchecked Sendable {
     let sharedMemoryStore: SharedMemoryStore
     let projectMemoryStore: ProjectMemoryStore
     let discussionStore: DiscussionStore
+    let chatAttachmentStore: ChatAttachmentStore
     let parallelTaskBoard: ParallelTaskBoard
     let extensionPolicyStore: ExtensionPolicyStore
     let activeExtensionRuntimeStore: ActiveExtensionRuntimeStore
@@ -54,6 +55,9 @@ public final class BridgeService: @unchecked Sendable {
         )
         self.discussionStore = try DiscussionStore(
             rootURL: workspaceRootURL.appendingPathComponent("discussions", isDirectory: true)
+        )
+        self.chatAttachmentStore = try ChatAttachmentStore(
+            rootURL: workspaceRootURL.appendingPathComponent("discussion-attachments", isDirectory: true)
         )
         let userDataRoot = workspaceRootURL
         self.parallelTaskBoard = try ParallelTaskBoard(

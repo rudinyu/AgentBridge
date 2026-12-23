@@ -130,7 +130,7 @@ final class PrivateStorageBoundaryTests: XCTestCase {
         try fileManager.createDirectory(at: oldRoot, withIntermediateDirectories: true)
         try WorkspaceRootConfigurationStore.save(selectedRootURL: oldRoot, priorRootURLs: [], privateRootURL: privateRoot)
 
-        for name in ["discussions", "task-board", "extension-policy", "extension-runtime"] {
+        for name in ["discussions", "discussion-attachments", "task-board", "extension-policy", "extension-runtime"] {
             let nested = oldRoot.appendingPathComponent(name, isDirectory: true).appendingPathComponent("nested", isDirectory: true)
             try fileManager.createDirectory(at: nested, withIntermediateDirectories: true)
             do {

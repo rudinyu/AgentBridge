@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Images in Chats.** Paste (⌘V), drag in, or pick up to four images per message; the composer shows removable thumbnails and the transcript shows what was sent. Codex receives them with `--image`, Claude as stream-json image blocks with tools still disabled, and Local as Ollama `images` or OpenAI-compatible `image_url` parts. A Local model that Ollama or LM Studio reports as unable to read images is refused before anything is sent. Images are validated by their bytes (PNG, JPEG, GIF, WebP; at most 3.75 MB each, larger or HEIC images are converted and scaled in the App), stored privately per chat, sent only with their own message, copied along when the workspace data root changes, and removed with the chat. Text and images you have not sent stay with their own chat while the App is open. Transcripts saved before this still open unchanged.
+- **Formatted replies.** Chat and project-conversation replies are rendered as Markdown: headings, lists and task lists, quotes, tables, rules, and code blocks with light syntax colouring and a **Copy** button. Text stays selectable.
+- The Chats message box sends with Return and adds a line with Shift-Return; Return that confirms an input-method candidate never sends.
+
 ## 0.21.0 — 2026-11-26
 
 ### Added

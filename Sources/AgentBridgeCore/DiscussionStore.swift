@@ -307,7 +307,8 @@ public final class DiscussionStore: @unchecked Sendable {
                 sourceSharedMemoryConsent: turn.sourceSharedMemoryConsent,
                 isShareable: turn.isShareable,
                 userText: try redactedWithoutTruncation(turn.userText),
-                assistantText: try turn.assistantText.map(redactedWithoutTruncation)
+                assistantText: try turn.assistantText.map(redactedWithoutTruncation),
+                attachments: turn.attachments
             )
         }
         record.handoffs = try record.handoffs.map { handoff in
@@ -358,7 +359,10 @@ public final class DiscussionStore: @unchecked Sendable {
                     && $0.selectedTurns.count <= maximumTurnsPerHandoff
               }),
               record.turns.allSatisfy({
-                  $0.userText.utf8.count <= maximumTextBytes
+                  $0.attachments.count <= ChatImagePayload.maximumImagesPerTurn
+                    && $0.attachments.allSatisfy(\.isValid)
+                    && Set($0.attachments.map(\.id)).count == $0.attachments.count
+                    && $0.userText.utf8.count <= maximumTextBytes
                     && ($0.assistantText?.utf8.count ?? 0) <= maximumTextBytes
                     && OutputRedactor.redact($0.userText) == $0.userText
                     && ($0.assistantText.map { OutputRedactor.redact($0) } == $0.assistantText)

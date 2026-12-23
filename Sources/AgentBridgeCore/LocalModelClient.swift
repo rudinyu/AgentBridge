@@ -85,6 +85,7 @@ public final class LocalModelClient: @unchecked Sendable {
     public func generate(
         settings: LocalModelSettings,
         prompt: String,
+        images: [ChatImagePayload] = [],
         cancellationRequestURL: URL?,
         cancellation: CancellationFlag = CancellationFlag(),
         maximumOutputBytes: Int = LocalModelClient.maximumResponseBytes,
@@ -104,8 +105,9 @@ public final class LocalModelClient: @unchecked Sendable {
             throw AgentBridgeError.invalidInput("The local model prompt must not be empty and can be at most 2 MiB.")
         }
         try Self.requireLocalModelName(settings.model)
+        try ChatImagePayload.validateCount(images.count)
 
-        let request = try Self.chatRequest(settings: settings, prompt: prompt)
+        let request = try Self.chatRequest(settings: settings, prompt: prompt, images: images)
         let session = sessionFactory()
         defer { session.invalidateAndCancel() }
         let estimatedInputTokens = max(1, (prompt.utf8.count + 1) / 2)
@@ -139,6 +141,9 @@ public final class LocalModelClient: @unchecked Sendable {
                             // reports nothing, and the request goes ahead as before.
                             let info = await Self.lmStudioContextInfo(settings: settings, session: session, includesLegacyAPI: false)
                             try Self.requireContextFits(settings: settings, info: info)
+                        }
+                        if !images.isEmpty {
+                            try await Self.requireVisionSupport(settings: settings, session: session)
                         }
                         return try await Self.readStream(
                             request: request,
@@ -583,7 +588,59 @@ public final class LocalModelClient: @unchecked Sendable {
         return minutes == LocalModelSettings.keepLoadedUntilStopped ? -1 : "\(minutes)m"
     }
 
-    static func chatRequest(settings: LocalModelSettings, prompt: String) throws -> URLRequest {
+    /// Refuses to send images to a model the server says cannot read them, so
+    /// they are never dropped without a word. Ollama lists `vision` in
+    /// `/api/show`'s `capabilities`; LM Studio reports `vlm` as the model type.
+    /// A server that reports neither is given the benefit of the doubt.
+    private static func requireVisionSupport(settings: LocalModelSettings, session: URLSession) async throws {
+        let supports: Bool?
+        switch settings.backend {
+        case .ollama:
+            let showURL = try endpointURL(settings: settings, suffix: "/api/show")
+            var showRequest = URLRequest(url: showURL, timeoutInterval: requestTimeout)
+            showRequest.httpMethod = "POST"
+            showRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            showRequest.setValue("application/json", forHTTPHeaderField: "Accept")
+            showRequest.httpBody = try JSONSerialization.data(withJSONObject: ["model": settings.model], options: [.sortedKeys])
+            let data = try? await readModelList(request: showRequest, session: session)
+            supports = data.flatMap(ollamaSupportsVision)
+        case .openAICompatible:
+            var result: Bool?
+            if let url = try? endpointURL(settings: settings, suffix: "/api/v1/models", native: true),
+               let data = try? await readModelList(request: getRequest(url), session: session) {
+                result = lmStudioSupportsVision(data, model: settings.model)
+            }
+            supports = result
+        }
+        if supports == false {
+            throw AgentBridgeError.invalidInput(
+                "The selected local model cannot read images. Choose a vision model (for example qwen2.5vl, gemma3 or llava), or send the message without images."
+            )
+        }
+    }
+
+    static func ollamaSupportsVision(_ data: Data) -> Bool? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let capabilities = object["capabilities"] as? [String] else { return nil }
+        return capabilities.contains("vision")
+    }
+
+    static func lmStudioSupportsVision(_ data: Data, model: String) -> Bool? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let models = (object["models"] ?? object["data"]) as? [[String: Any]],
+              let match = models.first(where: {
+                  ($0["key"] as? String) == model || ($0["id"] as? String) == model
+              }) else { return nil }
+        if let capabilities = match["capabilities"] as? [String: Any], let vision = capabilities["vision"] as? Bool {
+            return vision
+        }
+        if let type = match["type"] as? String {
+            return type == "vlm"
+        }
+        return nil
+    }
+
+    static func chatRequest(settings: LocalModelSettings, prompt: String, images: [ChatImagePayload] = []) throws -> URLRequest {
         let url = try endpointURL(
             settings: settings,
             suffix: settings.backend == .ollama ? "/api/chat" : "/v1/chat/completions"
@@ -595,9 +652,13 @@ public final class LocalModelClient: @unchecked Sendable {
         var body: [String: Any]
         switch settings.backend {
         case .ollama:
+            var message: [String: Any] = ["role": "user", "content": prompt]
+            if !images.isEmpty {
+                message["images"] = images.map(\.base64)
+            }
             body = [
                 "model": settings.model,
-                "messages": [["role": "user", "content": prompt]],
+                "messages": [message],
                 "stream": true,
                 "options": ["num_ctx": settings.contextWindowTokens, "num_predict": settings.maxOutputTokens]
             ]
@@ -605,9 +666,14 @@ public final class LocalModelClient: @unchecked Sendable {
                 body["keep_alive"] = keepAlive
             }
         case .openAICompatible:
+            let content: Any = images.isEmpty
+                ? prompt
+                : [["type": "text", "text": prompt]] + images.map {
+                    ["type": "image_url", "image_url": ["url": $0.dataURL]] as [String: Any]
+                }
             body = [
                 "model": settings.model,
-                "messages": [["role": "user", "content": prompt]],
+                "messages": [["role": "user", "content": content]],
                 "stream": true,
                 "max_tokens": settings.maxOutputTokens
             ]
