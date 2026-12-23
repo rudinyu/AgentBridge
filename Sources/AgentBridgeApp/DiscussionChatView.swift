@@ -8,8 +8,6 @@ struct DiscussionChatView: View {
     let discussionID: UUID
     let onOpenProject: (SessionRecord) -> Void
 
-    @State private var prompt = ""
-    @State private var isShareable = true
     @State private var isShowingHandoffReview = false
     @State private var isShowingContextPreview = false
     @State private var isLoadingContextPreview = false
@@ -19,6 +17,25 @@ struct DiscussionChatView: View {
 
     private var discussion: DiscussionRecord? {
         model.chats.discussions.first(where: { $0.id == discussionID })
+    }
+
+    /// The view is reused when another chat is selected, so what belongs to one
+    /// chat is kept in its draft and not in `@State`.
+    private var prompt: String { model.chats.draft(for: discussionID).text }
+    private var pendingImages: [PendingImageAttachment] { model.chats.draft(for: discussionID).images }
+
+    private var promptBinding: Binding<String> {
+        Binding(
+            get: { model.chats.draft(for: discussionID).text },
+            set: { text in model.chats.updateDraft(for: discussionID) { $0.text = text } }
+        )
+    }
+
+    private func isShareableBinding(_ discussion: DiscussionRecord) -> Binding<Bool> {
+        Binding(
+            get: { model.chats.nextTurnIsShareable(in: discussion) },
+            set: { isShareable in model.chats.updateDraft(for: discussion.id) { $0.isKeptPrivate = !isShareable } }
+        )
     }
 
     private var isRunning: Bool { model.chats.isDiscussionRunning(id: discussionID) }
@@ -42,10 +59,6 @@ struct DiscussionChatView: View {
         self.model = model
         self.discussionID = discussionID
         self.onOpenProject = onOpenProject
-        let record = model.chats.discussions.first(where: { $0.id == discussionID })
-        _isShareable = State(initialValue: record.map {
-            model.profileAllowsSharedMemory(provider: $0.provider, profileID: $0.accountProfileID)
-        } ?? false)
     }
 
     var body: some View {
@@ -78,12 +91,6 @@ struct DiscussionChatView: View {
                     .environment(\.locale, model.appLanguage.locale)
             }
         }
-        .onChange(of: discussion?.accountProfileID) { _, _ in
-            isShareable = currentProfileAllowsSharing
-        }
-        .onChange(of: discussion?.provider) { _, _ in
-            isShareable = currentProfileAllowsSharing
-        }
     }
 
     private func header(_ discussion: DiscussionRecord) -> some View {
@@ -114,12 +121,6 @@ struct DiscussionChatView: View {
                     get: { discussion.provider },
                     set: { provider in
                         model.chats.setDiscussionProvider(id: discussion.id, provider: provider)
-                        if let updated = model.chats.discussions.first(where: { $0.id == discussion.id }) {
-                            isShareable = model.profileAllowsSharedMemory(
-                                provider: updated.provider,
-                                profileID: updated.accountProfileID
-                            )
-                        }
                     }
                 )) {
                     Text("Codex").tag(AgentProvider.codex)
@@ -134,7 +135,6 @@ struct DiscussionChatView: View {
                     get: { discussion.accountProfileID },
                     set: { profileID in
                         model.chats.setDiscussionTarget(id: discussion.id, provider: discussion.provider, profileID: profileID)
-                        isShareable = model.profileAllowsSharedMemory(provider: discussion.provider, profileID: profileID)
                     }
                 )) {
                     ForEach(model.accountProfiles[discussion.provider] ?? []) { profile in
@@ -281,6 +281,9 @@ struct DiscussionChatView: View {
                         Text(model.formattedDate(turn.timestamp, date: .omitted, time: .shortened))
                             .font(.caption2).foregroundStyle(.tertiary)
                     }
+                    if !turn.attachments.isEmpty {
+                        attachedImages(turn)
+                    }
                     Text(turn.userText)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -306,9 +309,7 @@ struct DiscussionChatView: View {
                         Spacer()
                     }
                     if let assistantText = turn.assistantText {
-                        Text(assistantText)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        MarkdownView(text: assistantText)
                     } else if isBusy, discussion?.turns.last?.id == turn.id {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
@@ -326,18 +327,106 @@ struct DiscussionChatView: View {
         }
     }
 
+    private func attachedImages(_ turn: DiscussionTurn) -> some View {
+        HStack(spacing: 6) {
+            ForEach(turn.attachments) { attachment in
+                if let url = model.chats.attachmentURL(discussionID: discussionID, attachment: attachment) {
+                    StoredImageThumbnail(url: url)
+                }
+            }
+        }
+    }
+
+    private var composerIsLocked: Bool {
+        isBusy || model.chats.hasActiveDiscussionOperation || isLoadingContextPreview
+    }
+
+    private var hasSomethingToSend: Bool {
+        !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingImages.isEmpty
+    }
+
+    private func addImages(_ images: [PendingImageAttachment]) {
+        model.chats.addDraftImages(images, to: discussionID)
+    }
+
+    private func chooseImages() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = ImageAttachmentEncoder.readableTypes
+        guard panel.runModal() == .OK else { return }
+        let images = panel.urls.compactMap(ImageAttachmentEncoder.attachment(fromFile:))
+        if images.count < panel.urls.count {
+            model.errorMessage = model.localized("Some images could not be read or made small enough to attach.")
+        }
+        addImages(images)
+    }
+
     private func composer(_ discussion: DiscussionRecord) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextEditor(text: $prompt)
-                .font(.body)
-                .frame(minHeight: 78, maxHeight: 150)
-                .padding(4)
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
-                .disabled(isBusy || model.chats.hasActiveDiscussionOperation || isLoadingContextPreview)
-                .accessibilityLabel("Message")
+            VStack(alignment: .leading, spacing: 6) {
+                if !pendingImages.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(pendingImages) { image in
+                                ZStack(alignment: .topTrailing) {
+                                    Image(nsImage: image.thumbnail)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 64, height: 64)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+                                    Button {
+                                        model.chats.updateDraft(for: discussionID) { draft in
+                                            draft.images.removeAll { $0.id == image.id }
+                                        }
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .symbolRenderingMode(.palette)
+                                            .foregroundStyle(.white, .black.opacity(0.6))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(3)
+                                    .help("Remove image")
+                                    .disabled(composerIsLocked)
+                                }
+                            }
+                        }
+                        .padding([.top, .horizontal], 6)
+                    }
+                }
+                HStack(alignment: .bottom, spacing: 6) {
+                    Button(action: chooseImages) {
+                        Image(systemName: "paperclip")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Attach images (you can also paste or drag them in)")
+                    .disabled(composerIsLocked || pendingImages.count >= ChatImagePayload.maximumImagesPerTurn)
+                    .padding(.bottom, 8)
+                    .padding(.leading, 6)
+                    ComposerTextView(
+                        text: promptBinding,
+                        placeholder: model.localized("Message (Return to send, Shift-Return for a new line)"),
+                        isEditable: !composerIsLocked,
+                        onImages: addImages,
+                        onSubmit: {
+                            guard !composerIsLocked, hasSomethingToSend,
+                                  discussion.provider != .local || !model.localModelSettingsAreDirty else { return }
+                            submitMessage(discussion)
+                        }
+                    )
+                    // A new text view per chat, so undo and unfinished
+                    // input-method text stay with the chat they belong to.
+                    .id(discussionID)
+                    .frame(minHeight: 60, maxHeight: 150)
+                }
+            }
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
+            .accessibilityLabel("Message")
 
             HStack(alignment: .center, spacing: 10) {
-                Toggle("Use this turn in future context and project handoff", isOn: $isShareable)
+                Toggle("Use this turn in future context and project handoff", isOn: isShareableBinding(discussion))
                     .font(.caption)
                     .disabled(!currentProfileAllowsSharing || isBusy || model.chats.hasActiveDiscussionOperation)
                 if !currentProfileAllowsSharing {
@@ -363,7 +452,7 @@ struct DiscussionChatView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.return, modifiers: [.command])
-                .disabled(isBusy || model.chats.hasActiveDiscussionOperation || isLoadingContextPreview || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (discussion.provider == .local && model.localModelSettingsAreDirty))
+                .disabled(composerIsLocked || !hasSomethingToSend || (discussion.provider == .local && model.localModelSettingsAreDirty))
             }
         }
     }
@@ -374,7 +463,8 @@ struct DiscussionChatView: View {
         Task { @MainActor in
             defer { isLoadingContextPreview = false }
             do {
-                let preview = try await model.chats.previewDiscussionContext(id: discussionID, currentPrompt: prompt)
+                let preview = try await model.chats.previewDiscussionContext(id: discussion.id, currentPrompt: prompt)
+                guard model.chats.selectedDiscussionID == discussion.id else { return }
                 contextPreview = preview
                 contextPreviewSettings = discussion.provider == .local ? model.settings.localModel : nil
                 if showEvenWhenSafe || preview.requiresReview {
@@ -392,7 +482,10 @@ struct DiscussionChatView: View {
             model.errorMessage = model.localized("Save local model settings before sending.")
             return
         }
-        let message = prompt
+        let draft = model.chats.draft(for: discussion.id)
+        let message = draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !draft.images.isEmpty
+            ? model.localized("Please look at the attached image.")
+            : draft.text
         guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         isLoadingContextPreview = true
         Task { @MainActor in
@@ -400,17 +493,13 @@ struct DiscussionChatView: View {
             do {
                 let preview = try await model.chats.previewDiscussionContext(id: discussion.id, currentPrompt: message)
                 if preview.requiresReview {
+                    guard model.chats.selectedDiscussionID == discussion.id else { return }
                     contextPreview = preview
                     contextPreviewSettings = discussion.provider == .local ? model.settings.localModel : nil
                     isShowingContextPreview = true
                     return
                 }
-                model.chats.sendDiscussionMessage(id: discussion.id, prompt: message, isShareable: isShareable) { succeeded in
-                    guard succeeded,
-                          model.chats.selectedDiscussionID == discussion.id,
-                          prompt == message else { return }
-                    prompt = ""
-                }
+                model.chats.sendDraft(draft, as: message, in: discussion.id)
             } catch {
                 model.errorMessage = error.localizedDescription
             }
@@ -420,5 +509,36 @@ struct DiscussionChatView: View {
     private func presentHandoffReview(_ mode: DiscussionProjectMode) {
         handoffMode = mode
         isShowingHandoffReview = true
+    }
+}
+
+/// A stored chat image, shown small in the transcript; click to open it in
+/// the default viewer.
+struct StoredImageThumbnail: View {
+    let url: URL
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: "photo")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 96, height: 96)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+        .contentShape(Rectangle())
+        .onTapGesture { NSWorkspace.shared.open(url) }
+        .help("Open image")
+        .task(id: url) {
+            let url = url
+            let data = await Task.detached(priority: .utility) { try? Data(contentsOf: url) }.value
+            image = data.flatMap(NSImage.init(data:))
+        }
     }
 }

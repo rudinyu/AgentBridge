@@ -162,6 +162,7 @@ extension BridgeService {
     public func sendDiscussionMessage(
         id: UUID,
         prompt: String,
+        images: [Data] = [],
         isShareable: Bool = true,
         cancellation: CancellationFlag = CancellationFlag(),
         onProgress: (@Sendable (String) -> Void)? = nil
@@ -170,6 +171,8 @@ extension BridgeService {
         guard !cleanedPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw AgentBridgeError.invalidInput("Enter something to discuss.")
         }
+        try ChatImagePayload.validateCount(images.count)
+        let imagePayloads = try images.map(ChatImagePayload.init(data:))
 
         // A discussion turn is a provider run like any other, so it takes one of the
         // shared run slots; a local model does not.
@@ -201,13 +204,21 @@ extension BridgeService {
         }
 
         let turnID = UUID()
+        let attachments = try chatAttachmentStore.save(imagePayloads, discussionID: id)
+        var attachmentsArePersisted = false
+        defer {
+            if !attachmentsArePersisted {
+                chatAttachmentStore.remove(attachments, discussionID: id)
+            }
+        }
         record.turns.append(DiscussionTurn(
             id: turnID,
             provider: record.provider,
             accountProfileID: profile.id,
             sourceSharedMemoryConsent: profile.allowsSharedMemory,
             isShareable: effectiveIsShareable,
-            userText: cleanedPrompt
+            userText: cleanedPrompt,
+            attachments: attachments
         ))
         record.usageProfileIDs.insert(profile.id)
         let compression = try discussionPrompt(
@@ -225,7 +236,14 @@ extension BridgeService {
         record.status = .running
         record.updatedAt = Date()
         record = try discussionStore.save(record)
-        try store.appendEvent(AuditEvent(sessionID: id, kind: "discussion.turn.started", message: "Discussion turn started; prompt content is not written to audit events."))
+        attachmentsArePersisted = true
+        try store.appendEvent(AuditEvent(
+            sessionID: id,
+            kind: "discussion.turn.started",
+            message: imagePayloads.isEmpty
+                ? "Discussion turn started; prompt content is not written to audit events."
+                : "Discussion turn started with \(imagePayloads.count) attached image(s); prompt and image content are not written to audit events."
+        ))
 
         var activeRecord = record
         var runStarted = false
@@ -256,6 +274,7 @@ extension BridgeService {
                 let response = try await localModelClient.generate(
                     settings: bridgeSettings.localModel,
                     prompt: providerPrompt,
+                    images: imagePayloads,
                     cancellationRequestURL: store.cancellationRequestURL(for: id),
                     cancellation: cancellation,
                     maximumOutputBytes: DiscussionStore.maximumTextBytes,
@@ -291,6 +310,7 @@ extension BridgeService {
                     provider: profile.provider,
                     discussionWorkspaceURL: privateDirectory,
                     prompt: providerPrompt,
+                    images: imagePayloads,
                     executableURL: executable,
                     environment: environment,
                     cancellationRequestURL: store.cancellationRequestURL(for: id),
@@ -355,6 +375,7 @@ extension BridgeService {
         guard try discussionStore.remove(id: id) else {
             throw AgentBridgeError.sessionMismatch("Could not find this discussion.")
         }
+        chatAttachmentStore.removeAll(discussionID: id)
         // The chat is already gone, so a failed audit write does not report the
         // removal as failed.
         try? store.appendEvent(AuditEvent(
@@ -673,7 +694,9 @@ extension BridgeService {
                 eligible.append(ContextCompressionTurn(
                     id: turn.id.uuidString.lowercased(),
                     provider: turn.provider.rawValue,
-                    userText: turn.userText,
+                    userText: turn.attachments.isEmpty
+                        ? turn.userText
+                        : turn.userText + "\n[\(turn.attachments.count) image(s) were attached to this earlier message; they are not sent again.]",
                     assistantText: assistantText,
                     timestamp: turn.timestamp
                 ))
@@ -752,5 +775,12 @@ extension BridgeService {
             environment: environment,
             temporaryDirectory: temp
         )
+    }
+}
+
+extension BridgeService {
+    /// Where an attached chat image is stored, for showing it in the app.
+    public func discussionAttachmentURL(discussionID: UUID, attachment: ChatAttachment) -> URL {
+        chatAttachmentStore.fileURL(for: attachment, discussionID: discussionID)
     }
 }

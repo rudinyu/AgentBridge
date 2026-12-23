@@ -61,6 +61,8 @@ CLI=build/swiftpm/debug/agentbridge
 
 開啟 **Chats**，按 **New Chat**，選擇供應商／帳戶即可傳送訊息，不必先有儲存庫。討論固定使用訂閱登入，保存獨立有界逐字稿，後續脈絡受帳戶共享同意限制。方向明確後選擇 **Create Git Project** 或 **Link Existing Project**，明確選取要移轉的已完成回合（也可完全不移轉），檢視目的位置與摘要後再確認。新本機儲存庫只有空白初始提交；核准內容另存於 AgentBridge 記憶，原始聊天保留。詳見[先聊天流程](CHAT_FIRST_WORKFLOW.zh-TW.md)。
 
+**圖片與格式。** 可用 ⌘V 貼上截圖、把圖片拖到訊息框，或按迴紋針附加最多四張 PNG、JPEG、GIF、WebP 或 HEIC 圖片（HEIC 和過大的圖片會轉檔並縮到長邊最多 2,048 像素）。Return 送出、Shift-Return 換行；用 Return 確認注音或拼音選字時不會送出。圖片會以 `--image` 交給 Codex、以 stream-json 圖片區塊交給 Claude（所有工具仍維持停用），並以 Ollama 的 `images` 或 OpenAI 相容的 `image_url` 交給 Local。Local 必須選用能讀圖的模型，例如 `qwen2.5vl`、`gemma3` 或 `llava`；當 Ollama 或 LM Studio 回報所選模型不支援視覺時，訊息會在送出前被拒絕。圖片只會隨附加它的那則訊息送出，後續回合只看到「曾附加圖片」的註記。圖片私密地儲存在該聊天中，刪除聊天時一併刪除。回覆會以 Markdown 格式顯示，包含標題、清單、表格，以及每個都附有 **拷貝** 按鈕的程式碼區塊。
+
 ### 3a. 開始一段唯讀 App 對話
 
 1. 在左側「助理」選 Codex 或 Claude。Codex 只提供官方 CLI 訂閱登入。

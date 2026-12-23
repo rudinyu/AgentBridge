@@ -347,7 +347,7 @@ extension MainWindowView {
                     if let turns = model.memorySnapshot?.turns, !turns.isEmpty {
                         ForEach(turns) { turn in
                             messageBubble(label: model.localized("You"), text: turn.userText, alignment: .trailing, color: Color.accentColor.opacity(0.12), id: "user-\(turn.id)")
-                            messageBubble(label: turn.provider.rawValue.capitalized, text: turn.assistantText, alignment: .leading, color: Color(nsColor: .controlBackgroundColor), id: "assistant-\(turn.id)")
+                            messageBubble(label: turn.provider.rawValue.capitalized, text: turn.assistantText, alignment: .leading, color: Color(nsColor: .controlBackgroundColor), id: "assistant-\(turn.id)", rendersMarkdown: true)
                         }
                     } else {
                         ContentUnavailableView("Start a Project Conversation", systemImage: "text.bubble", description: Text("Successfully completed conversations are saved to shared memory for this source repository and pinned commit."))
@@ -373,11 +373,16 @@ extension MainWindowView {
         }
     }
 
-    func messageBubble(label: String, text: String, alignment: HorizontalAlignment, color: Color, id: String) -> some View {
+    func messageBubble(label: String, text: String, alignment: HorizontalAlignment, color: Color, id: String, rendersMarkdown: Bool = false) -> some View {
         VStack(alignment: alignment, spacing: 4) {
             Text(label.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-            Text(text)
-                .textSelection(.enabled)
+            Group {
+                if rendersMarkdown {
+                    MarkdownView(text: text)
+                } else {
+                    Text(text).textSelection(.enabled)
+                }
+            }
                 .frame(maxWidth: 720, alignment: alignment == .leading ? .leading : .trailing)
                 .padding(12)
                 .background(color, in: RoundedRectangle(cornerRadius: 12))

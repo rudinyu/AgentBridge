@@ -253,7 +253,8 @@ public enum WorkspaceRootCoordinator {
     /// Folders AgentBridge manages inside a data root, including the
     /// legacy extension folders that may remain in earlier roots.
     private static let managedStorageNames = [
-        "workspaces", "shared-memory", "handoffs", "discussions", "task-board", "extension-policy", "extension-runtime"
+        "workspaces", "shared-memory", "handoffs", "discussions", "discussion-attachments", "task-board",
+        "extension-policy", "extension-runtime"
     ]
 
     public static func validateConfiguredRoot(_ rootURL: URL, privateRootURL: URL) throws -> URL {

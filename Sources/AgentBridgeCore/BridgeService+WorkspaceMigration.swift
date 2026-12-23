@@ -150,14 +150,24 @@ extension BridgeService {
             guard records.allSatisfy({ !$0.status.isInFlight }) else {
                 throw AgentBridgeError.sessionMismatch("The old workspace still has running discussions; source data is unchanged.")
             }
+            let sourceImages = sourceRoot.deletingLastPathComponent()
+                .appendingPathComponent("discussion-attachments", isDirectory: true)
             for original in records {
                 var migrated = original
                 migrated.dataRootPath = destinationPath
-                if let existing = try discussionStore.record(id: migrated.id) {
+                let existing = try discussionStore.record(id: migrated.id)
+                if let existing {
                     guard existing == migrated else {
                         throw AgentBridgeError.persistence("The destination data root already has a different discussion record \(migrated.id.uuidString.lowercased()); the source is unchanged. Resolve the conflict first.")
                     }
-                } else {
+                }
+                // Images go first: a failure must not leave a record without them.
+                try chatAttachmentStore.importImages(
+                    migrated.turns.flatMap(\.attachments),
+                    discussionID: migrated.id,
+                    from: sourceImages
+                )
+                if existing == nil {
                     _ = try discussionStore.create(migrated)
                 }
             }
