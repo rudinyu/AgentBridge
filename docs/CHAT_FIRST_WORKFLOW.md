@@ -14,7 +14,7 @@ A discussion has its own UUID, revision, transcript and selected provider/accoun
 
 Provider/account changes are local to the discussion. They do not rewrite the provider's global profile selection. Native provider session IDs are not resumed across sends; eligible prior turns are supplied as bounded, redacted application-owned context.
 
-Discussion sends use a fresh empty private temporary directory under the selected data root. Codex uses its documented non-Git execution option with read-only restrictions, shell/agent/goal/web-search controls disabled, ephemeral sessions and ignored user configuration. Claude uses restricted print mode with no enabled tools, strict empty MCP settings and prompt-history suppression. The discussion does not activate project Skills, MCP, desktop control, Git changes or autonomous agents.
+Discussion sends use a fresh private temporary directory under the selected data root. It is empty, except that a Codex message with images gets copies of those images there. Codex uses its documented non-Git execution option with read-only restrictions, shell/agent/goal/web-search controls disabled, ephemeral sessions and ignored user configuration. Claude uses restricted print mode with no enabled tools, strict empty MCP settings and prompt-history suppression. The discussion does not activate project Skills, MCP, desktop control, Git changes or autonomous agents.
 
 ## Transcript and shared context
 
