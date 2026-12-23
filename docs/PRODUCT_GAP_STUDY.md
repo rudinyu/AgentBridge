@@ -2,151 +2,115 @@
 
 [繁體中文](PRODUCT_GAP_STUDY.zh-TW.md)
 
-**Research date:** 2026-10-26
+**Research date:** 2026-12-23
 
-**Scope:** AgentBridge 0.2.0 source and documentation, plus public first-party documentation for major coding-agent products. This is a feature and positioning study, not a security audit, benchmark, or live provider acceptance test.
+**Scope:** AgentBridge 0.22.0 source and documentation, compared with public pages of six products: the Codex app, Claude Code Desktop, Conductor, Orca, Emdash and Nimbalyst, with a short note on Cursor. This is a feature and positioning study. The other products were not installed or tested, and model quality, speed and cost were not measured.
 
-### Executive conclusion
+This edition replaces the 2026-10-26 study of AgentBridge 0.2.0, which remains in the Git history.
 
-AgentBridge is a working foundation for a **local, multi-provider macOS agent workspace**. It combines the official Codex and Claude Code CLIs, separate account profiles, cross-provider memory, commit-pinned Git snapshots, read-only chat, native interactive terminals, and a per-run-confirmed Claude API budget ledger.
+## Conclusion
 
-Compared with Codex, Claude Code, and Cursor, its largest gap is not model count. It is the missing end-to-end product loop: **assign work → make a safe change → inspect the diff → verify it → accept the result**. App/CLI chat is read-only. Interactive terminal sessions can use each provider's native CLI, but AgentBridge does not provide its own diff review, per-file accept/reject, or safe promotion of results back to a user branch. First-party Codex, Claude Desktop, and Cursor documentation puts session management, isolated workspaces, and change review at the center of the experience. [Codex App](https://openai.com/index/introducing-the-codex-app/) · [Claude Code Desktop](https://code.claude.com/docs/en/desktop) · [Cursor](https://cursor.com/docs)
+The main gap of the 0.2.0 study is closed. AgentBridge now covers the loop from an approved plan to an isolated change, a diff, a verification run and a pull request.
 
-Position AgentBridge as a **local-control macOS agent workspace differentiated by account choice, cross-provider memory, and transparent spend controls**. Do not try to reproduce every provider's IDE, cloud, and automation platform at once. Make reviewable outcomes reliable first; then add parallel tasks and integrations.
+The gap has moved to **what happens after the first result**. The other products let people comment on a line of the diff, send a failing CI check back to the agent, and keep working when a usage limit is reached. AgentBridge has none of these three.
 
-### Current product baseline
+Running Codex and Claude side by side is no longer distinctive, because Conductor, Orca, Emdash and Nimbalyst all do it. What still sets AgentBridge apart is the combination of consented memory shared between providers, approval bound to an exact plan and diff, spending limits checked before a paid call, and local models that can make reviewed changes.
 
-This inventory comes from the repository's Swift source, README, architecture document, and How to Use guide:
+**Recommended next step:** comments on diff lines that become the next change request.
 
-- **Runtime and UI:** Shared Swift core, `agentbridge` CLI, native SwiftUI app, and embedded terminal. Codex and Claude run through their official local CLIs.
-- **Accounts and plans:** Separate CLI account profiles for each provider. Plan details are shown only when the official CLI reports them. Codex uses subscription login; Claude can optionally use its API.
-- **Spend and usage controls:** Each Claude API call requires a key, per-run budget, and explicit confirmation. App and CLI share account-scoped monthly/day/session ledgers, local run caps, and manual bill reconciliation; the built-in Claude profile keeps its US$140 monthly cap. The app charts local managed-run activity and shows 50%, 75%, 90%, and 100% alerts. Provider quota percentages and native TUI turns are not available to this local meter; the ledger is not an Anthropic-side hard cap and cannot count use outside AgentBridge.
-- **Workspace safety:** New sessions use an isolated clone of the source Git `HEAD`; uncommitted/untracked files are excluded, and changes are never merged or pushed automatically. Normal chat is read-only. Interactive sessions retain provider permissions; the local shell runs as the current macOS user.
-- **Memory and sessions:** Successful read-only app/CLI turns can share local memory by source repository path and pinned commit. Sharing is per-account and defaults on for new accounts. TUI transcripts are not imported; existing memory can be supplied and handoff notes are manual. Memory does not automatically move to a new commit.
-- **Events and logs:** The core stores session state, audit events, and redacted output and supports cancellation, timeouts, per-session run locks, and output bounds. The UI presents completed chat and run status, not a detailed tool-call timeline or diff view.
-- **Missing product-level capabilities:** AgentBridge-managed multi-agent delegation, scheduled/background automation, review/accept/restore of changes, a test-and-verify workflow, unified Skills/MCP/plugin management, GitHub issue/PR workflows, attachments and embedded browser, remote collaboration, and automatic updates.
+## What changed since 0.2.0
 
-### Gap comparison
+| Gap in the 0.2.0 study | AgentBridge 0.22.0 |
+| --- | --- |
+| No safe way to deliver code changes | Closed: approved plan, isolated change, full diff, restore per file, verification, local branch, then commit, push and pull request after confirmation |
+| No view of what the agent is doing | Closed: activity timeline and task board |
+| No multi-agent work | Mostly closed: autonomous workflow with planner, researcher, implementer and reviewer roles, up to three runs at once |
+| No Skills or MCP management | Mostly closed: Skill instructions, local stdio MCP servers and Mac Control presets, each reviewed before use. Remote MCP servers and Skill scripts are not supported |
+| No sandbox for changes | Closed for Claude change runs, which use a macOS Seatbelt sandbox. The native terminal and local shell keep wider access |
+| Text-only message box, plain replies | Closed in Chats: images, Markdown and code blocks. Project conversations have formatted replies but no images |
+| Chinese-only interface, no session search | Closed: English and Traditional Chinese, search, filters and bulk removal |
+| No model or effort choice | Closed: chosen per session, chat and workflow role |
 
-| Capability | AgentBridge today | Market baseline | Assessment |
-| --- | --- | --- | --- |
-| **Deliverable code changes** | App/CLI chat is read-only; interactive TUI can use the provider CLI, but the app has no change list or acceptance flow. | Codex App, Claude Desktop, and Cursor provide change review/diffs; Claude and Cursor document isolated workspace/worktree workflows. | **P0 gap.** The largest obstacle to using AgentBridge for real engineering work. |
-| **Isolation and recovery** | Commit-pinned clone protects the source, but there is no app diff, rewind, patch-apply, or result branch flow. | Codex has worktrees and change review; Claude has worktrees and checkpoints/rewind; Cursor has checkpoints and selective diff acceptance. | A sound snapshot foundation needs a visible result lifecycle. |
-| **Multiple sessions/agents** | Multiple sessions can exist, but there is no task decomposition, parallel-agent board, agent-to-agent messaging, or central monitoring. | Codex emphasizes parallel agents; Claude offers subagents, background work, and experimental agent teams; Cursor offers cloud/background agents. | **P1 gap.** Finish the single-task review loop before parallel write jobs. |
-| **Memory and cross-provider continuity** | App/CLI read-only turns can be shared between Codex and Claude, with consent, private storage, redaction, and bounds. TUI transcripts are excluded; memory is commit-scoped. | Codex, Claude, and Cursor offer long-running sessions, memory/context, history, or rewind, usually centered on their own agent. | **AgentBridge differentiator and unfinished area.** Add handoff summaries, search/curation, and explicit cross-commit carry-forward; never silently mix branches. |
-| **Skills, MCP, plugins, integrations** | No AgentBridge-wide manager. Provider-native CLI features may still apply, but AgentBridge has no unified install, inspection, or permission-review flow. | Codex, Claude, Cursor, and Gemini CLI expose Skills, plugins, MCP, or extension mechanisms; Claude also offers hooks/subagents and Gemini offers extensions/subagents. | **P1 gap.** Start with read-only, individually approved integrations. Treat external skill instructions as untrusted input, not executable code. |
-| **Files, images, live app context** | The app composer is primarily text input; there is no attachment picker, embedded browser/preview, or visual verification loop. | Codex, Claude Desktop, and Cursor provide file context, browser previews, or computer interaction; availability varies by product and plan. | **P2 gap.** Add file/image attachments and local preview before automated computer use. |
-| **Permissions and sandboxing** | Non-interactive execution uses direct argv, a sanitized environment, restricted tools, read-only modes, cancellation, and redaction. Interactive Claude and the local shell can have broader access; a clone is not an OS sandbox. | Codex offers system-level sandboxing; Gemini CLI supports macOS Seatbelt or container sandboxes; Claude has permission modes and checkpoints. | **High-priority safety gap.** Expose clear permission profiles and add OS/container isolation or a prominent downgrade warning for edit mode. |
-| **Execution observability** | Core events and cancellation exist; the UI lacks tool-call detail, subagent status, retry/wait reasons, per-step timing, and an exportable diagnostic bundle. | Codex, Claude, and Cursor expose agent progress, sessions, or diffs; Cursor team tools include usage/status views. | **P1 gap.** Show what is happening, which account is used, files changed, and the next approval point. |
-| **Model usage and budgets** | Claude API only. Account-scoped local run counts, monthly/day/session USD caps, 50%–100% threshold alerts, and bill-based recovery are implemented; unknown cost retains the reservation. No token/model analytics, usage export, configurable warning levels, or provider quota percentages/reset data. | Claude exposes `/usage` and team/Console cost reporting; Cursor has usage dashboards and background-agent spend limits; Codex CLI/App exposes usage information. | **Local execution and spend controls are implemented, with a clear measurement boundary.** Add configurable alert levels, provider-reported quota/reset support if a documented machine-readable source becomes available, and historical export; never present the local ledger as provider-wide usage or a hard cap. |
-| **GitHub and team workflow** | Local single-user repository snapshots; no automatic PR creation, issue intake, or shared team state. | Codex, Claude, and Cursor document PR/issue, remote, or background workflows; Cursor also documents Slack/Linear triggers. | **P2 gap.** Add explicit GitHub PR input/output after local review is reliable; avoid cloud authorization as a prerequisite. |
-| **Remote work and automation** | Runs on the local Mac; no mobile monitoring, remote worker, schedule, or background automation. | Codex offers automations/remote collaboration; Claude Code includes cloud/remote/scheduled capabilities; Cursor offers web/mobile/background agents. | **P2 gap, with privacy implications.** Build only behind an explicit hosted-environment choice. |
+## Comparison
 
-### UI/UX assessment
+**Yes** and **Partial** come from the product's own pages. **Not found** means the pages read do not mention it; it does not prove the feature is missing.
 
-#### Current AgentBridge screen
+| Capability | AgentBridge | Codex app | Claude Code Desktop | Conductor | Orca | Emdash | Nimbalyst |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Agents | Codex, Claude, local models | Codex | Claude | Claude, Codex, Cursor and others | Many CLI agents | Many CLI agents | Codex, Claude; others in alpha |
+| Isolated workspaces | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| Diff review | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| Comments on diff lines | **No** | Yes | Yes | Not found | Yes | Not found | Not found |
+| Opens pull requests | Yes | Yes | Yes | Yes | Yes | Yes | Not found |
+| CI status or fixes | **No** | Yes | Yes | Yes | Yes | Yes | Not found |
+| Issue trackers | **No** | Not checked | Through connectors | Not checked | GitHub, Linear | GitHub, Linear, Jira and others | Not found |
+| Image input | Chats only | Yes | Yes | Yes | Yes | Not found | Not found |
+| Several accounts per provider | Yes | Partial: second login in the CLI | Not found | Not found | Yes | Not found | Not found |
+| Continues after a usage limit | Manual switch | Not found | Not found | Resumes at reset | Resumes, or changes account | Not found | Not found |
+| Handoff to another provider | Yes, with shared memory | Not found | Not found | Not found | Partial: carried context not described | Not found | Not found |
+| Local models | Yes: chat and reviewed changes | Not found | Not found | Not found | Not found | Not found | Not found |
+| Limits checked before a paid call | Yes: Claude API | Not found | Not found | Usage view only | Usage view and warnings | Not found | Not found |
+| Scheduled work | **No** | Yes | Yes | Not checked | Not checked | Not found | Not found |
+| Browser or preview | **No** | Yes | Yes | Not checked | Not checked | Not found | Not found |
+| Phone or remote control | **No** | Yes | Partial: remote sessions, separate mobile docs | Yes | Yes | SSH projects | iOS app |
+| Platforms | macOS | macOS, Windows; Linux preview | macOS, Windows; Linux beta | macOS | macOS, Windows, Linux | macOS, Windows, Linux | macOS, Windows, Linux |
 
-`AgentBridgeApp.swift` currently uses a fixed-width, approximately 330-point scrollable left column and a right work area. The left column stacks provider/usage settings, CLI paths, account and memory consent, repository/interactive mode, session creation, and the session list. The right side shows provider/account/repository/commit, terminal actions, shared memory, chat timeline, and composer; an interactive session switches to the terminal pane. The minimum window size is 1160×780.
+Notes:
 
-#### What works well
+- **Conductor** announced a wind-down on 2026-11-04 and reversed it on 2026-11-13. It has released regularly since, but its future is less certain than the others'.
+- **Orca** is the closest competitor. It is free and open source, and it already has multiple accounts, usage tracking, line comments and CI follow-up.
+- **Cursor:** its changelog now carries the heading "Cursor is now Grok Build" and its agent docs redirect to a Grok Build site. The page documents browser control and image reading. It was left out of the table because the product is changing.
+- Small menu bar tools also switch Codex and Claude accounts automatically, so account switching alone is a weak selling point.
 
-- **Provider gating is clear:** the Claude API option appears only for Claude; Codex shows subscription login. This follows the rule that selecting Codex should not expose Claude API controls.
-- **Account state is visible:** users can check sign-in/plan status and see the provider/profile bound to the current session.
-- **Memory is not hidden:** sharing status, turn count, repository/commit, notes, and clear action are visible. New-account sharing can be selected during creation.
-- **Native interactive use is available:** embedded and local terminals are present; paid API fields appear only in Claude API mode and require per-run confirmation.
+## Where AgentBridge is stronger
 
-#### Main UI gaps
+1. **Memory across providers.** Codex, Claude and local models can use the same consented conversation history for a repository and commit. A switch works even when the first provider has no quota left. No other page read describes this in detail.
+2. **Approval with a clear scope.** The approval names an exact plan, verification applies to an exact diff, and nothing is merged automatically.
+3. **Spending control.** A Claude API call must fit the per-run, daily, session and monthly limits before it starts. The local ledger is not a hard limit on Anthropic's bill.
+4. **Local models.** They can chat, draft text and make reviewed changes without a cloud call.
 
-| Priority | Screen issue | User impact | Recommendation |
-| --- | --- | --- | --- |
-| **P0** | **The user cannot see what the agent is doing.** The running UI is mainly a spinner/status. Core audit events are not shown as steps, approvals, file activity, or command output. | During a long run it is hard to tell whether work is stuck, waiting for approval, or complete, or which files were touched. | Add an activity timeline for plan, tool/command, account, approval, files, test results, and cancel/retry state. Separate model text from tool execution. |
-| **P0** | **There is no Changes view.** The chat has no Git diff, per-file accept/reject, restore, or apply-to-user-branch action. | An interactive CLI may have changed the clone, but the app provides no clear delivery path; read-only chat cannot deliver code changes. | Add a Changes tab with branch/base commit, file list, per-file diff, accept/reject, restore all, patch export, and local branch creation. |
-| **P0** | **Permission modes look like preferences.** Interactive mode and Claude usage mode live in settings rather than near the actual run scope. | Users may not understand the differences between read-only chat, Claude Manual approvals, and the local shell. | On session creation, show clear mode cards: Read-only analysis, Isolated changes, Native interactive TUI. Summarize writable paths, network, tools, API spend, memory injection, and cancellation. Keep the selected mode visible during execution. |
-| **P1** | **Settings and work navigation share one sidebar.** The session list follows provider, path, account, and project settings. Sessions lack task titles, search, status filters, and archive. | Finding work gets harder as sessions grow; settings visually outweigh the current task. | Make the sidebar project/session/task navigation. Move provider/account/mode into session creation. Add generated titles, search, status filters, rename, and archive. |
-| **P1** | **The composer is a plain text field.** There is no attachment/image input, `@file`, screenshot preview, queue, or shortcut guidance; model/effort is not surfaced. | Users must describe file locations manually and cannot easily manage long prompts or queued work. | Add attachments/file references, queue/stop controls, shortcuts, and explicit provider/account/model information. Show “not reported by CLI” instead of guessing unknown fields. |
-| **P1** | **Responses have few review actions.** Chat uses ordinary text bubbles without dedicated code blocks/copy, source references, expandable tool output, or message-level rerun/handoff. | Code and long output are harder to use; responses are disconnected from tools and file changes. | Add Markdown, code highlighting/copy, file/line links, collapsible raw output, and message actions for rerun, handoff summary, and copy. |
-| **P1** | **Memory permanently occupies workspace height.** The panel sits above chat; long memory and notes reduce space for conversation/terminal. | On smaller windows or long sessions, the main work surface becomes cramped; it is unclear which memory will be sent. | Move memory to a Context inspector. Near the composer show “N memory items will be included,” with preview, include/omit, and summary controls. Keep explicit clear confirmation. |
-| **P1** | **Spend status is far from the run action.** Monthly used/reserved/available values live in the left API settings panel while payment confirmation is in the composer. | Users may not see remaining monthly balance alongside the one-run budget before sending. | Beside Claude API send, show per-run cap, monthly used/available, and an unknown-cost note. Keep per-run confirmation and explain that the local ledger is not a provider hard cap. |
-| **P2** | **Window and language flexibility are limited.** The minimum size is 1160×780, the left column is fixed, and UI labels are Traditional Chinese. | Small displays, split windows, English users, and assistive workflows are less comfortable. | Make the sidebar and inspector collapsible, add a compact layout, English/Traditional Chinese localization, VoiceOver labels, full keyboard navigation, zoom, and contrast checks. |
+These strengths suit people who use more than one subscription and want to approve what happens. They suit people who want many unattended agents less well.
 
-#### Recommended main workspace
+## Remaining gaps and priorities
 
-```mermaid
-flowchart LR
-    Nav[Projects / Tasks\nSearch, status, sessions] --> Work[Current task\nChat · Changes · Terminal · Activity]
-    Work --> Context[Context inspector\nMemory · Files · Account · Budget]
-    Composer[Composer\nAttach · Mode · Provider/Account · Budget · Send/Stop] --> Work
-```
+### P1: finish the loop after the first result
 
-Keep the Context inspector collapsed by default so chat, changes, or terminal remains the main surface. Show session title, provider/account, source commit, permission mode, and run state at the top. Use tabs for Chat, Changes, Terminal, and Activity. Keep the composer visible at the bottom, with attachment, mode, account, and any Claude API cost confirmation close to Send.
+1. **Comments on diff lines.** Select lines in **Changes**, write a comment, and collect the comments into the next change request. The plan would still need approval. This extends an existing screen and needs no new service.
+2. **CI results for opened pull requests.** Show check status through `gh`, which AgentBridge already uses, and let the user place a failing log in **What should change?**. Nothing should run or push without approval.
+3. **Help when a limit is reached.** Recognize the provider's limit error, then offer **Quick continue in another provider** or a reminder at the reset time when it is known. Keep the switch manual, because each account has its own memory consent.
+4. **Images and file references in project work.** Bring the Chats image support to project conversations and change requests, and add `@file` references.
 
-#### UI patterns worth borrowing
+### P2: useful, but less urgent
 
-- **Codex App:** project/thread navigation, parallel agent monitoring, reviewable diffs/comments, and file/terminal/browser workspaces make it a command center rather than a CLI window. [Codex App](https://openai.com/index/introducing-the-codex-app/) · [Recent Codex features](https://openai.com/index/codex-for-almost-everything/)
-- **Claude Code Desktop:** session list, parallel sessions/worktrees, diff review, terminal/files/browser preview, connectors, Skills/Plugins, and usage are part of one workspace. [Desktop docs](https://code.claude.com/docs/en/desktop) · [Extension model](https://code.claude.com/docs/en/features-overview)
-- **Cursor:** Ask/Agent/Manual modes distinguish read-only exploration, agent execution, and targeted changes; diff review accepts/rejects work, and MCP tools expose arguments and approvals. [Agent modes](https://docs.cursor.com/agent) · [Diff review](https://docs.cursor.com/en/agent/review) · [MCP](https://docs.cursor.com/context/model-context-protocol)
-- **Google Antigravity App:** a direct desktop UI comparator. It organizes work as Projects, supports Git worktrees and project-scoped security settings, and uses a visual sidebar/review pane for plans, diffs, diagrams, screenshots, and browser recordings. Its conversation search/filtering and docked permission prompts also improve navigation and control. AgentBridge’s Chat/Changes/Terminal/Activity and Context inspector are a sound direction, but it still lacks the complete artifact-review flow, isolated-workspace controls, background-task navigation, and visual verification artifacts. [Feature overview](https://antigravity.google/docs/features) · [Artifacts](https://antigravity.google/docs/artifacts) · [Implementation plans](https://antigravity.google/docs/implementation-plan) · [Remote Control](https://antigravity.google/docs/remote-control/) · [Recent UI updates](https://antigravity.google/docs/changelog)
-- **Gemini CLI / Antigravity CLI:** a terminal UI comparison for plan review, active-task visibility, command/tool status, permission presets, conversation switching, and recovery. Google says Gemini Code Assist IDE agent mode uses Gemini CLI and recommends Antigravity CLI for its latest Gemini models. The Gemini Code Assist individual/Google AI Pro/Ultra IDE extensions and Gemini CLI service stopped on June 18, 2026, so the older Gemini CLI alone no longer represents Google's current product surface. [Antigravity CLI features](https://www.antigravity.google/docs/cli/features) · [Gemini Code Assist agent mode](https://docs.cloud.google.com/gemini/docs/codeassist/use-agentic-chat-pair-programmer) · [Migration notice](https://docs.cloud.google.com/gemini/docs/codeassist/code-overview)
+- **Update check.** AgentBridge has no way to tell users about a new release. A manual check against GitHub Releases would be enough at first.
+- **GitHub issue import** as the starting text of a plan.
+- **Local web preview** with a screenshot that can be attached to a message.
+- **Scheduled read-only work**, such as a daily review, within the existing limits.
 
-#### What Google's UI suggests for AgentBridge
+### Not recommended now
 
-Antigravity makes artifacts a first-class part of the workflow: complex work starts with a plan that can be commented on and reshaped; execution surfaces file changes, terminal commands, and browser screenshots/recordings as reviewable artifacts; a Project also scopes worktrees and security settings. AgentBridge should extend its proposed Changes/Activity tabs into an end-to-end review flow: **review plan → monitor execution → inspect visual/command/diff artifacts → comment or approve → apply/revert**. Keep AgentBridge's own conservative authorization and spending rules: do not copy permissive auto-proceed behavior, and keep Claude API budget controls exclusive to Claude API mode.
+- **Cloud workers and a phone app.** They would change the local-first privacy model and need a hosted service.
+- **More agent vendors.** Orca and Emdash already support many, and each one adds account, memory, budget and testing work.
+- **A full editor.** People can open the workspace in the editor they already use.
 
-#### UI implementation order
+## Limits of this study
 
-1. **Build the work-control surface:** activity timeline, Changes tab, diff review, permission summary, and test results. Design these together with the P0 safe-result workflow.
-2. **Rework navigation and memory:** put session search/status filters in the sidebar; move memory into an optional inspector with provenance and preview.
-3. **Broaden interactions:** attachments, shortcuts, model/effort visibility, localization, compact layout, and accessibility.
+- The Codex and Claude pages were too long to read in full, so some entries rely on extracted summaries. Neither page set gives dates for most features.
+- Emdash, Nimbalyst and part of the Orca information comes from their repository pages. Their separate documentation may list more.
+- **No** in the AgentBridge column was checked by searching the 0.22.0 source.
+- AgentBridge 0.22.0 itself still needs live checks: sending images to real Codex, Claude and local models, and starting the app on Apple silicon.
+- Check a product's page again before making a decision that depends on one entry.
 
-UI acceptance should test more than a mockup. Use a small Git repository and walk through new-account sign-in, read-only session, change session, cancellation, diff reject/accept, test run, cross-provider handoff, and Claude API budget review. At each step the UI should make provider/account, permissions, file scope, cost state, and next action clear.
+## Sources
 
-### Recommended priorities
+Read on 2026-12-23.
 
-#### P0: Make results safe to accept
-
-1. Add a **Change Session** mode while keeping read-only as the default. Use an isolated Git worktree/branch per change; show base commit, account, provider, and permission scope.
-2. Add **diff review and recovery**: file-by-file changes, accept/reject, full rollback, and source-change detection before applying results. Default to a branch or patch; never auto-commit, push, or merge.
-3. Add **repeatable verification**: let the user select `.codex/ci.sh`, an existing test target, or a custom command. Show each command, exit code, output, and duration. Pause for approval before network or elevated commands.
-4. Turn execution events into a **readable timeline**: prompt, plan, tool/command, approval, file changes, checks, and costs. Do not leave the user with only a final answer.
-
-#### P1: Complete cross-provider continuity
-
-1. Build a provider-neutral **handoff summary** containing the goal, decisions, completed/remaining work, relevant files, verification results, and commit. For native TUI, let the user explicitly save a summary; do not scrape a sensitive transcript.
-2. Improve **memory management** with search, pinning, per-turn deletion, and provenance. Moving memory to another commit should be an explicit summarized operation, not silent context mixing.
-3. Add a **task center** for isolated runs: status, pause/resume/cancel, retry, completion notifications, and per-task budget. Enable parallel write tasks after diff review is mature.
-4. Add a reviewed **extension catalog** for Skills, MCP servers, and hooks: source, version, permissions, and data flow must be visible, with individual activation. Keep non-interactive tools least-privileged; installing a skill must not silently enable an external API or network access.
-
-#### P2: Broaden use cases
-
-- Attachments, image/file references, embedded preview, and browser-based testing.
-- Explicit GitHub issue/PR import/export, diff/CI status, and optional Linear/Slack connectors.
-- Opt-in remote workers, background schedules, and mobile status; disclose what code/logs leave the Mac.
-- Update checks, compatibility checks, redacted diagnostics export, and Traditional Chinese/English UI.
-
-### Product strategy and trade-offs
-
-- **Preserve the differentiation:** local-first operation, official subscription sign-in, separate CLI profiles, consented cross-provider memory, and per-run Claude API authorization with one AgentBridge budget ledger.
-- **Do not rebuild each native TUI feature:** let official CLIs handle login and provider compatibility; AgentBridge should unify sessions, workspaces, memory, review, and spend/permission policy.
-- **Do not add more models first.** A third provider expands the account, error, event, budget, memory, and acceptance matrix. Make Codex/Claude outcomes reviewable and recoverable first.
-- **Where Jev fits:** TypeSafe's Jev skill can guide a coding agent while developing an integration; the skill itself does not make AgentBridge call Jev. Jev is a System One API for typed judgments, not a replacement for a full code-writing agent. If added, make it an optional decision provider with its own budget and authorization. [TypeSafe Agent Skill](https://docs.typesafe.ai/agent-skill) · [TypeSafe's Jev introduction](https://typesafe.ai/blog/introducing-system-one-models-and-jev)
-
-### MVP acceptance criteria
-
-- Every app-created change session shows its base commit, current status, and complete diff.
-- The agent cannot modify the user's source worktree before explicit acceptance; cancellation/failure leaves no orphan processes or ambiguous workspace.
-- Before accepting a result, the user can inspect verification commands, their results, and pending approvals; there is no automatic commit/push/merge.
-- A Codex → Claude handoff (and the reverse) can reproduce the necessary context while identifying repository, commit, and memory provenance.
-- Subscription mode does not read an API key; every Claude API call is authorized; unknown cost is never counted as zero.
-- Provider/version changes produce clear compatibility errors instead of a false success response.
-
-### Research limits
-
-This study uses the AgentBridge 0.2.0 working tree and public first-party docs read on 2026-10-26. Plan level, admin policy, previews, and rollout can change product capabilities. No identical task set was run across products, and this does not score model quality, cost, or speed. A quantitative follow-up should run 8–12 identical repository tasks with the same permissions, base commit, acceptance criteria, and verifiable usage records.
-
-### Official references
-
-- OpenAI: [Codex App](https://openai.com/index/introducing-the-codex-app/), [Codex for (almost) everything](https://openai.com/index/codex-for-almost-everything/), [Codex plan and CLI usage](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan)
-- Anthropic: [Claude Code Desktop](https://code.claude.com/docs/en/desktop), [Extend Claude Code](https://code.claude.com/docs/en/features-overview), [Subagents](https://code.claude.com/docs/en/sub-agents), [Agent teams](https://code.claude.com/docs/en/agent-teams), [Checkpointing](https://code.claude.com/docs/en/checkpointing), [Costs](https://code.claude.com/docs/en/costs)
-- Cursor: [Current docs index](https://cursor.com/docs), [Agent overview](https://docs.cursor.com/en/agent/overview), [Background agents](https://docs.cursor.com/background-agent), [MCP](https://docs.cursor.com/context/model-context-protocol)
-- Google: [Antigravity App features](https://antigravity.google/docs/features), [Artifacts](https://antigravity.google/docs/artifacts), [Implementation plans](https://antigravity.google/docs/implementation-plan), [Antigravity CLI features](https://www.antigravity.google/docs/cli/features), [Antigravity changelog](https://antigravity.google/docs/changelog), [Gemini Code Assist agent mode](https://docs.cloud.google.com/gemini/docs/codeassist/use-agentic-chat-pair-programmer), [Gemini Code Assist migration notice](https://docs.cloud.google.com/gemini/docs/codeassist/code-overview), [Gemini CLI subagents](https://geminicli.com/docs/core/subagents/), [Sandboxing](https://geminicli.com/docs/cli/sandbox/), [Checkpointing](https://geminicli.com/docs/cli/checkpointing/)
-- TypeSafe: [Agent skill](https://docs.typesafe.ai/agent-skill), [Introducing Jev](https://typesafe.ai/blog/introducing-system-one-models-and-jev)
+- **Codex:** [App](https://learn.chatgpt.com/docs/app), [features](https://learn.chatgpt.com/docs/features), [code review](https://learn.chatgpt.com/docs/code-review?surface=app), [worktrees](https://learn.chatgpt.com/docs/environments/git-worktrees), [changelog](https://learn.chatgpt.com/docs/changelog)
+- **Claude Code Desktop:** [Desktop reference](https://code.claude.com/docs/en/desktop)
+- **Conductor:** [Changelog](https://www.conductor.build/changelog), [wind-down notice](https://www.conductor.build/changelog/0.93.0-conductor-is-joining-meta), [reversal](https://www.conductor.build/changelog/0.94.2-conductor-is-back), [docs](https://www.conductor.build/docs)
+- **Orca:** [Repository](https://github.com/stablyai/orca), [account switching](https://orca.dev/docs/agents/codex-hot-swap), [usage tracking](https://orca.dev/docs/agents/usage-tracking), [chat](https://orca.dev/docs/agents/native-chat)
+- **Emdash:** [Repository](https://github.com/generalaction/emdash)
+- **Nimbalyst:** [Repository](https://github.com/Nimbalyst/nimbalyst)
+- **Cursor:** [Changelog](https://cursor.com/changelog), [agent overview](https://docs.grok.com/build/agents-window/agent/overview)
+- **Third party:** [Desktop app comparison by Caprock](https://caprock.dev/guides/coding-agent-desktop-apps/), used for platform support. Caprock is a competing vendor.
+- **Account switchers:** [claude-account-switcher](https://github.com/Symbioose/claude-account-switcher), [claude-swap](https://github.com/realiti4/claude-swap)
