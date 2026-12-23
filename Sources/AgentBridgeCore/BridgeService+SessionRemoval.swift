@@ -7,8 +7,8 @@ extension BridgeService {
     }
 
     /// Removes the session after the user reviewed `reviewed`: deletes its
-    /// isolated workspace and its private copy of the pinned commit, then hides it
-    /// from the session list. Its record and audit events stay, so usage
+    /// isolated workspace, its private copy of the pinned commit and its unsent
+    /// review draft, and hides it from the session list. Its record and audit events stay, so usage
     /// statistics still count its runs.
     ///
     /// Holding the session's run lease, it checks the workspace again and stops
@@ -45,5 +45,11 @@ extension BridgeService {
                 ? "The session was removed and its isolated workspace deleted, after the user confirmed it held work that might exist nowhere else."
                 : "The session was removed and its isolated workspace deleted."
         ))
+        // After the record says it is removed, so a save that was waiting is refused.
+        do {
+            try deleteReviewDraft(sessionID: sessionID)
+        } catch {
+            throw AgentBridgeError.persistence("The session was removed, but its unsent text and comments could not be deleted.")
+        }
     }
 }

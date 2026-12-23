@@ -66,7 +66,7 @@ final class LocalChangePreviewTests: XCTestCase {
             wasCancelled: false,
             timedOut: false
         )
-        model.prompt = "Apply the ordinary approved change request."
+        model.changes.drafts.draft(for: session.id).runRequest = "Apply the ordinary approved change request."
         model.changes.selectedLocalPaths = ["README.md"]
         model.changes.localNewFilePathsText = "notes/new.txt"
         model.changes.localFixNote = "Keep the fix narrow."
@@ -117,6 +117,58 @@ final class LocalChangePreviewTests: XCTestCase {
         }
         XCTAssertNotNil(model.changes.localChangePreview, model.changes.localChangePreviewError ?? "Reapproval should refresh the change preview.")
         XCTAssertNotNil(model.changes.localFixPreview, model.changes.localFixPreviewError ?? "Reapproval should refresh the fix preview.")
+    }
+
+    func testThePreviewUsesTheSelectedSessionsOwnRequest() async throws {
+        let model = try makeTestAppModel()
+        let service = try XCTUnwrap(model.service)
+        let source = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LocalChangePreviewTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: source) }
+        try Data("Read me\n".utf8).write(to: source.appendingPathComponent("README.md"))
+        try runFixtureGit(["init", "-q", source.path])
+        try runFixtureGit(["-C", source.path, "add", "README.md"])
+        try runFixtureGit(["-C", source.path, "commit", "-q", "-m", "initial"])
+        var settings = try service.settings()
+        settings.localModel = LocalModelSettings(
+            backend: .ollama, endpoint: "http://127.0.0.1:11434", model: "fixture-local",
+            contextWindowTokens: 8_192, maxOutputTokens: 1_024
+        )
+        try service.saveSettings(settings)
+        var sessions: [SessionRecord] = []
+        for _ in 0..<2 {
+            let session = try await service.createSession(sourcePath: source.path, provider: .local, accessMode: .isolatedChanges)
+            let plan = try service.createChangePlan(sessionID: session.id, title: "Update", summary: "Edit it.", steps: ["Edit."])
+            _ = try service.approveChangePlan(sessionID: session.id, planID: plan.id, reviewedDigest: plan.reviewDigest)
+            sessions.append(try XCTUnwrap(service.store.session(id: session.id)))
+        }
+        model.refresh()
+        model.changes.drafts.draft(for: sessions[0].id).runRequest = "Short."
+        model.changes.drafts.draft(for: sessions[1].id).runRequest = String(repeating: "Longer request. ", count: 20)
+
+        var shown: [Int] = []
+        for session in sessions {
+            selectSession(session.id, in: model)
+            try await waitUntil { !model.changes.isLoadingLocalFileCandidates && !model.changes.localFileCandidates.isEmpty }
+            model.changes.selectedLocalPaths = ["README.md"]
+            model.changes.refreshLocalPreviews()
+            try await waitUntil { model.changes.localChangePreview != nil || model.changes.localChangePreviewError != nil }
+            let preview = try XCTUnwrap(model.changes.localChangePreview, model.changes.localChangePreviewError ?? "")
+            let plan = try XCTUnwrap(session.changePlan)
+            let expected = try await service.previewLocalChangeInput(
+                sessionID: session.id, planID: plan.id, reviewedDigest: plan.reviewDigest,
+                request: model.changes.drafts.draft(for: session.id).runRequest, filePaths: ["README.md"], newFilePaths: []
+            )
+            XCTAssertEqual(preview.totalInputBytes, expected.totalInputBytes)
+            shown.append(preview.totalInputBytes)
+        }
+        XCTAssertNotEqual(shown[0], shown[1])
+
+        // Going back drops the other session's preview and makes a new one.
+        selectSession(sessions[0].id, in: model)
+        XCTAssertNil(model.changes.localChangePreview)
+        try await waitUntil { model.changes.localChangePreview != nil || model.changes.localChangePreviewError != nil }
     }
 
     func testPreviewRefreshesAreDebouncedAndCancellable() async throws {

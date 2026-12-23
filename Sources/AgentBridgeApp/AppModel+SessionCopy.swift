@@ -109,13 +109,13 @@ extension AppModel {
                     : "Session created."
                 refresh()
                 if let source = try? service.sessionCopySource(draft.sourceSessionID),
-                   result.session.policy.accessMode == .readOnly {
-                    prompt = SessionCopyPresentation.composerPrefill(
+                   result.session.policy.accessMode == .readOnly,
+                   let prefill = SessionCopyPresentation.composerPrefill(
                         source: source,
                         newSession: result.session,
                         recentPrompts: recentPrompts
-                    ) ?? ""
-                    isReviewingProviderHandoffPrompt = false
+                   ) {
+                    changes.drafts.draft(for: result.session.id).prefillRunRequest(prefill, isHandoff: false)
                 }
                 onCreated(result.session.id)
                 if let planError = result.changePlanCopyError {

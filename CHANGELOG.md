@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Comments on diff lines.** In **Changes**, select text over one or more lines of a file's diff, or click a line number and Shift-click another, and choose **Comment on selected lines**. Comments are listed under that file's diff; choosing a line reference shows its lines again. **Add N comments to change request** puts them, with the lines they quote, into **What should change?** for the next **Draft plan**. It sends nothing and approves nothing, and adding again replaces the block added before. Comments on lines that have since changed are marked outdated and not added; if the request still has them from before, the same button updates or removes them and keeps your own words.
+- The diff shows old and new line numbers and tints added and removed lines. Text can still be selected across lines and copied without the numbers, and **Copy diff** copies the whole file's diff.
+- Unsent text is kept across restarts: the message of a project conversation, **Run request**, **What should change?**, the comments and an unfinished comment stay on this Mac, in a private file per session under Application Support, until you send or clear them or remove the session. They are not written to the workspace data folder, audit events or shared memory. If two windows change them, neither overwrites the other; you choose which version to keep.
+
+### Fixed
+
+- **What should change?** was one field shared by every session, so text written for one project could be sent to another project's provider. Each session now has its own, and **Use as change request** fills the field of the session whose failure it explains.
+- The message of a project conversation and **Run request** were also one text shared by every project session, so text written for one could be sent to another provider or repository, and a run that finished cleared what you had typed in another session. Each session now has its own; a finished run clears only the text it sent, and keeps it if you edited it meanwhile. A quick-continue or **New Session Like This…** prompt fills only the session it is for.
+- Switching sessions no longer shows the previous session's diff while the new one loads. The panel says that the changes are loading, or could not be loaded, instead of **No changes in the isolated workspace**.
+- **What should change?** no longer waits for typing with all its text selected when the window opens, so a stray key cannot replace it.
+
 ## 0.22.0 — 2026-12-23
 
 ### Added

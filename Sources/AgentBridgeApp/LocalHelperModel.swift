@@ -84,6 +84,9 @@ final class LocalHelperModel {
     var failureExplanation: LocalHelperFill.Answer?
     var changeSummary: LocalHelperFill.Answer?
     var confirmReplacingChangeRequest = false
+    /// The explanation the question above is about. Another one may arrive, or
+    /// another session may be selected, before the user answers.
+    @ObservationIgnored private var pendingChangeRequest: LocalHelperFill.Answer?
 
     var setupStatus: OllamaSetupStatus?
     var isCheckingSetup = false
@@ -228,20 +231,33 @@ final class LocalHelperModel {
         return answer.text
     }
 
-    /// Copies the explanation into the "What should change?" field used by Draft
-    /// plan, asking first when the field has text. Nothing is sent.
+    /// Copies the explanation into the "What should change?" field of the session
+    /// it explains, asking first when that field has text. Nothing is sent.
     func useExplanationAsChangeRequest() {
-        if app.changes.changeRequestText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            copyExplanationIntoChangeRequest()
+        guard let answer = failureExplanation, app.sessions.contains(where: { $0.id == answer.sessionID }) else { return }
+        if app.changes.drafts.draft(for: answer.sessionID).requestText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            fillChangeRequest(with: answer)
         } else {
+            pendingChangeRequest = answer
             confirmReplacingChangeRequest = true
         }
     }
 
-    func copyExplanationIntoChangeRequest() {
+    func cancelReplacingChangeRequest() {
         confirmReplacingChangeRequest = false
-        guard let text = failureExplanation?.text else { return }
-        app.changes.changeRequestText = String(text.prefix(BridgeService.maximumChangePlanRequestBytes / 4))
+        pendingChangeRequest = nil
+    }
+
+    /// The user agreed to replace the text of the session they were looking at.
+    func copyExplanationIntoChangeRequest() {
+        let answer = pendingChangeRequest
+        cancelReplacingChangeRequest()
+        guard let answer, app.selectedSessionID == answer.sessionID else { return }
+        fillChangeRequest(with: answer)
+    }
+
+    private func fillChangeRequest(with answer: LocalHelperFill.Answer) {
+        app.changes.drafts.draft(for: answer.sessionID).requestText = String(answer.text.prefix(BridgeService.maximumChangePlanRequestBytes / 4))
         app.status = app.localized("The explanation is in the change request field. Edit it, then choose Draft plan when you are ready.")
     }
 

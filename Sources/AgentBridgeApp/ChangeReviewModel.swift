@@ -65,10 +65,24 @@ final class ChangeReviewModel {
     var customVerifierPath = ""
     var customVerifierArgumentsText = ""
     var isVerifying = false
-    /// What the user asks the model to plan; it is never saved.
-    var changeRequestText = ""
-    /// The session a plan is being drafted for, while its read-only run lasts.
-    var draftingSessionID: UUID?
+    /// Each session's change request text and diff comments. They are kept on
+    /// this Mac until they are cleared or the session is removed, and are sent
+    /// only as the request of a plan draft the user starts.
+    let drafts = ReviewDraftModel()
+    /// The session `changeDiff` was read from.
+    private var changeDiffSessionID: UUID?
+    /// The session whose diff could not be loaded, until a load succeeds.
+    private var changeDiffFailedSessionID: UUID?
+
+    enum ChangeDiffState: Equatable {
+        case loaded(WorkspaceChangeDiff)
+        case loading
+        case failed
+        /// The session is running, and its diff is read when it finishes.
+        case waitingForRun
+    }
+    /// The sessions a plan is being drafted for, while their read-only runs last.
+    var draftingSessionIDs: Set<UUID> = []
     var confirmReplacingPlanFields = false
     /// A finished draft waiting for the user to agree to replace newer text.
     private(set) var pendingDraft: DraftedChangePlan?
@@ -89,7 +103,48 @@ final class ChangeReviewModel {
     var pullRequestError: String?
 
     var isDraftingSelectedPlan: Bool {
-        draftingSessionID != nil && draftingSessionID == app.selectedSession?.id
+        app.selectedSession.map { isDrafting($0.id) } ?? false
+    }
+
+    func isDrafting(_ sessionID: UUID) -> Bool { draftingSessionIDs.contains(sessionID) }
+
+    func showChangeDiff(_ diff: WorkspaceChangeDiff?, for sessionID: UUID) {
+        changeDiffSessionID = sessionID
+        changeDiffFailedSessionID = nil
+        changeDiff = diff
+        drafts.keepPatches(for: diff)
+    }
+
+    /// The shown diff, if it is this session's: comments quote its code, so
+    /// they must not be written into another session's request.
+    func changeDiff(for sessionID: UUID) -> WorkspaceChangeDiff? {
+        changeDiffSessionID == sessionID ? changeDiff : nil
+    }
+
+    func changeDiffFailed(for sessionID: UUID) { changeDiffFailedSessionID = sessionID }
+
+    /// What the diff panel can say about the session's changes.
+    func changeDiffState(for session: SessionRecord) -> ChangeDiffState {
+        if let diff = changeDiff(for: session.id) { return .loaded(diff) }
+        if app.activeRunFlags[session.id] != nil || session.status == .running { return .waitingForRun }
+        return changeDiffFailedSessionID == session.id ? .failed : .loading
+    }
+
+    /// Fills the "What should change?" text. It sends and drafts nothing.
+    func addCommentsToRequest(sessionID: UUID) {
+        guard !isDrafting(sessionID), let diff = changeDiff(for: sessionID) else { return }
+        drafts.addCommentsToRequest(sessionID: sessionID, diff: diff)
+    }
+
+    /// Saves the draft of the session that was shown, and drops its diff until
+    /// the selected session's own is loaded.
+    func selectedSessionDidChange() {
+        drafts.saveNow()
+        if changeDiffSessionID != app.selectedSessionID {
+            changeDiff = nil
+            changeDiffFailedSessionID = nil
+        }
+        if let sessionID = app.selectedSessionID { drafts.pickUpSavedDraft(for: sessionID) }
     }
 
     var selectedChangePlanDraftMatchesSaved: Bool {
@@ -325,7 +380,7 @@ final class ChangeReviewModel {
                     sessionID: session.id,
                     planID: plan.id,
                     reviewedDigest: plan.reviewDigest,
-                    request: app.prompt,
+                    request: drafts.draft(for: session.id).runRequest,
                     filePaths: selected,
                     newFilePaths: localNewFilePaths
                 )
@@ -673,5 +728,6 @@ final class ChangeReviewModel {
     /// Connects this model to the `AppModel` that owns it; called once from `AppModel.init`.
     func attach(to app: AppModel) {
         owner = app
+        drafts.attach { [weak app] in app?.service }
     }
 }

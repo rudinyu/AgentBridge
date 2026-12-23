@@ -163,6 +163,7 @@ extension AppModel {
                 do {
                     try await service.removeSession(sessionID: item.id, reviewed: item.preview)
                     removed += 1
+                    self.changes.drafts.forget(sessionID: item.id)
                     if self.selectedSessionID == item.id {
                         self.selectedSessionID = nil
                         self.changes.changeDiff = nil

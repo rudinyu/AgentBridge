@@ -108,6 +108,41 @@ final class ChangeDiffRefreshTests: XCTestCase {
         XCTAssertNotEqual(message, AgentBridgeError.sessionBusyMessage)
     }
 
+    func testNoChangesIsOnlySaidOnceTheSessionsDiffIsLoaded() async throws {
+        let (model, session) = try await makeModelWithIsolatedChangesSession()
+        let service = try XCTUnwrap(model.service)
+        let other = try await service.createSession(sourcePath: session.sourceRepositoryPath, provider: .codex, accessMode: .isolatedChanges)
+        model.refresh()
+        func state(_ record: SessionRecord) -> ChangeReviewModel.ChangeDiffState { model.changes.changeDiffState(for: record) }
+        func files(_ record: SessionRecord) -> Int? {
+            if case .loaded(let diff) = state(record) { return diff.files.count }
+            return nil
+        }
+        selectSession(session.id, in: model)
+        XCTAssertEqual(state(session), .loading)
+        try await waitUntil { files(session) == 1 }
+        // Another session starts over, whatever the first one showed.
+        selectSession(other.id, in: model)
+        XCTAssertEqual(state(other), .loading)
+        try await waitUntil { files(other) == 0 }
+        try await waitUntil { model.changeDiffLoadsInFlight.isEmpty }
+
+        // A failed load says so, and not that there are no changes.
+        let away = session.workspacePath + "-away"
+        try FileManager.default.moveItem(atPath: session.workspacePath, toPath: away)
+        selectSession(session.id, in: model)
+        XCTAssertEqual(state(session), .loading)
+        try await waitUntil { state(session) == .failed }
+        try FileManager.default.moveItem(atPath: away, toPath: session.workspacePath)
+        try await waitUntil { model.changeDiffLoadsInFlight.isEmpty }
+        model.refreshSelectedEvents()
+        try await waitUntil { files(session) == 1 }
+
+        var running = other
+        running.status = .running
+        XCTAssertEqual(state(running), .waitingForRun)
+    }
+
     // MARK: - Fixture
 
     private struct Timeout: Error, CustomStringConvertible {

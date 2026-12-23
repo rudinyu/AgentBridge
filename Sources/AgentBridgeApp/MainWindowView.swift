@@ -129,6 +129,8 @@ struct MainWindowView: View {
             // A notification click can open work before this window first appears.
             showOpenedFinishedWork()
         }
+        // The window's model goes away with it, so save what was typed last.
+        .onDisappear { model.changes.drafts.saveNowAndWait() }
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in model.refreshInBackground() }
     }
 

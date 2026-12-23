@@ -64,14 +64,15 @@ extension MainWindowView {
                 } else {
                     GroupBox("Run request") {
                         VStack(alignment: .leading, spacing: 8) {
-                            TextEditor(text: $model.prompt)
+                            TextEditor(text: Bindable(model.changes.drafts.draft(for: session.id)).runRequest)
+                                .id(session.id)
                                 .font(.system(.body, design: .rounded))
                                 .frame(minHeight: 70, maxHeight: 120)
                                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
                             HStack {
                                 Button("Run approved changes") { model.runApprovedChanges() }
                                     .buttonStyle(.borderedProminent)
-                                    .disabled(model.isSwitchingTarget || !model.canStartAnotherRun || model.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session.changePlan == nil || !model.changes.selectedChangePlanDraftMatchesSaved || !model.changes.selectedChangePlanIsApproved || model.settings.usageMode != .subscription)
+                                    .disabled(model.isSwitchingTarget || !model.canStartAnotherRun || !model.changes.drafts.draft(for: session.id).hasRunRequest || session.changePlan == nil || !model.changes.selectedChangePlanDraftMatchesSaved || !model.changes.selectedChangePlanIsApproved || model.settings.usageMode != .subscription)
                                 if model.selectedSessionIsRunning { Button("Cancel this session") { model.cancelSession(session.id) } }
                                 Spacer()
                             }
@@ -94,13 +95,22 @@ extension MainWindowView {
 
     /// Asks the model for a plan that fills the fields below; saving stays the user's step.
     func changePlanDraftRequest(_ session: SessionRecord) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            TextField("What should change?", text: Bindable(model.changes).changeRequestText, axis: .vertical)
-                .lineLimit(1...3)
+        let draft = model.changes.drafts.draft(for: session.id)
+        return VStack(alignment: .leading, spacing: 6) {
+            TextField("What should change?", text: Bindable(draft).requestText, axis: .vertical)
+                .lineLimit(1...10)
                 .disabled(model.changes.isDraftingSelectedPlan)
+                // A new field per session, so an unfinished input-method
+                // composition cannot land in another session's request.
+                .id(session.id)
+                .modifier(CaretAtEndOnFocus())
+            Text("Unsent text and comments are kept on this Mac, separately for each session, until you clear them or remove the session.")
+                .font(.caption2).foregroundStyle(.secondary)
+            ReviewDraftStorageNotice(model: model, draft: draft)
+                .id(session.id)
             HStack {
                 Button("Draft plan") { model.changes.requestChangePlanDraft() }
-                    .disabled(model.isSwitchingTarget || !model.canStartAnotherRun || model.changes.changeRequestText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (session.provider != .local && model.settings.usageMode != .subscription))
+                    .disabled(model.isSwitchingTarget || !model.canStartAnotherRun || draft.requestText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (session.provider != .local && model.settings.usageMode != .subscription))
                 if model.changes.isDraftingSelectedPlan {
                     ProgressView().controlSize(.small)
                     Text("Drafting…").font(.caption).foregroundStyle(.secondary)
@@ -180,15 +190,16 @@ extension MainWindowView {
                 } else if let preview = model.changes.localChangePreview {
                     localChangeBudgetLines(preview, canSelectBatch: !model.selectedSessionIsRunning)
                 }
-                TextEditor(text: $model.prompt)
+                TextEditor(text: Bindable(model.changes.drafts.draft(for: session.id)).runRequest)
+                    .id(session.id)
                     .font(.system(.body, design: .rounded))
                     .frame(minHeight: 70, maxHeight: 120)
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
-                    .onChange(of: model.prompt) { _, _ in model.changes.refreshLocalPreviews() }
+                    .onChange(of: model.changes.drafts.draft(for: session.id).runRequest) { _, _ in model.changes.refreshLocalPreviews() }
                 HStack {
                     Button("Generate changes with Local model") { model.runApprovedChanges() }
                         .buttonStyle(.borderedProminent)
-                        .disabled(model.isSwitchingTarget || !model.canStartAnotherRun || model.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (model.changes.selectedLocalPaths.isEmpty && model.changes.localNewFilePaths.isEmpty) || !model.changes.selectedChangePlanDraftMatchesSaved || !model.changes.selectedChangePlanIsApproved || model.changes.localChangePreview?.fitsAllBudgets != true)
+                        .disabled(model.isSwitchingTarget || !model.canStartAnotherRun || !model.changes.drafts.draft(for: session.id).hasRunRequest || (model.changes.selectedLocalPaths.isEmpty && model.changes.localNewFilePaths.isEmpty) || !model.changes.selectedChangePlanDraftMatchesSaved || !model.changes.selectedChangePlanIsApproved || model.changes.localChangePreview?.fitsAllBudgets != true)
                     if model.selectedSessionIsRunning { Button("Cancel") { model.cancelSession(session.id) } }
                     if model.changes.isLoadingLocalChangePreview { ProgressView().controlSize(.small) }
                     Spacer()
@@ -353,7 +364,7 @@ extension MainWindowView {
             isPresented: Bindable(model.localHelper).confirmReplacingChangeRequest
         ) {
             Button(model.localized("Replace"), role: .destructive) { model.localHelper.copyExplanationIntoChangeRequest() }
-            Button(model.localized("Cancel"), role: .cancel) { model.localHelper.confirmReplacingChangeRequest = false }
+            Button(model.localized("Cancel"), role: .cancel) { model.localHelper.cancelReplacingChangeRequest() }
         } message: {
             Text(model.localized("The change request field already has text. Nothing is sent until you choose Draft plan."))
         }
@@ -382,11 +393,16 @@ extension MainWindowView {
     }
 
     func changeDiffPanel(_ session: SessionRecord) -> some View {
-        GroupBox("Full file diff") {
+        let shownDiff = model.changes.changeDiff(for: session.id)
+        let draft = model.changes.drafts.draft(for: session.id)
+        let review = shownDiff.map { model.changes.drafts.review(of: draft, in: $0) }
+        return GroupBox("Full file diff") {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text(model.localizedFormat("%@ changed files", String(model.changes.changeDiff?.files.count ?? 0)))
-                        .font(.caption.weight(.semibold))
+                    if let shownDiff {
+                        Text(model.localizedFormat("%@ changed files", String(shownDiff.files.count)))
+                            .font(.caption.weight(.semibold))
+                    }
                     Spacer()
                     Button("Refresh diff") { model.refreshSelectedEvents() }
                     Button("Export patch…") { model.changes.exportChangePatch() }
@@ -399,7 +415,9 @@ extension MainWindowView {
                 if let diff = model.changes.changeDiff, !diff.files.isEmpty, model.localHelper.allows(.changeSummary) {
                     changeSummary(session, diff: diff)
                 }
-                if let diff = model.changes.changeDiff, !diff.files.isEmpty {
+                DiffCommentsBar(model: model, draft: draft, diff: shownDiff, review: review)
+                    .id(session.id)
+                if let diff = shownDiff, !diff.files.isEmpty {
                     ForEach(diff.files, id: \.path) { file in
                         GroupBox {
                             VStack(alignment: .leading, spacing: 6) {
@@ -420,19 +438,25 @@ extension MainWindowView {
                                         Text("This file is not UTF-8, so some characters are shown as �. The original bytes are kept in the patch.")
                                             .font(.caption2).foregroundStyle(.secondary)
                                     }
-                                    ScrollView([.horizontal, .vertical]) {
-                                        Text(file.patch).font(.system(.caption2, design: .monospaced))
-                                            .textSelection(.enabled)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                    }
-                                    .frame(minHeight: 90, maxHeight: 260)
+                                    DiffFileReview(
+                                        model: model,
+                                        sessionID: session.id,
+                                        file: file,
+                                        patch: model.changes.drafts.patch(for: file),
+                                        placed: review?.placed[file.path] ?? [],
+                                        outdated: review?.outdated[file.path] ?? [],
+                                        showsEditor: draft.editor?.path == file.path,
+                                        editorLines: draft.editor?.path == file.path ? review?.editorLines : nil
+                                    )
+                                    // The same path in another session is another file.
+                                    .id("\(session.id)/\(file.path)")
                                 }
                             }
                         }
                     }
                 } else {
-                    ContentUnavailableView("No changes in the isolated workspace", systemImage: "doc.text.magnifyingglass")
-                        .frame(minHeight: 90)
+                    ChangeDiffPlaceholder(state: model.changes.changeDiffState(for: session))
+                        .frame(maxWidth: .infinity, minHeight: 90)
                 }
                 if let ignoredPaths = model.changes.changeDiff?.ignoredPaths, !ignoredPaths.isEmpty {
                     Text("These Git-ignored paths are in the workspace but not in this diff. Verification does not see them, and they will not reach your branch.")
