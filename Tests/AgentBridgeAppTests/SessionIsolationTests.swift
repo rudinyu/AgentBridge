@@ -79,6 +79,9 @@ final class SessionIsolationTests: XCTestCase {
         }
         let fixture = Fixture(model: model, service: service, script: script, gate: gate, a: try await session(), b: try await session())
         model.refresh()
+        // The refresh selects a session and loads its diff, which holds the run
+        // lease a test may need for a diff of its own.
+        try await waitUntil { model.changeDiffLoadsInFlight.isEmpty }
         return fixture
     }
 

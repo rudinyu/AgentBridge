@@ -104,15 +104,30 @@ extension MainWindowView {
                     Label("This account has not consented to sharing memory with assistants. Enable “Allow this account to load and save shared project memory” on the left to share it.", systemImage: "lock.fill")
                         .font(.caption).foregroundStyle(.orange)
                 }
+                if model.localHelper.hasWaitingHandoffDraft(for: session.id) {
+                    HStack(spacing: 8) {
+                        Label(model.localized("A local model draft of the handoff details is waiting for your answer."), systemImage: "sparkles")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button(model.localized("Review Draft…")) { model.localHelper.askAboutWaitingHandoffDraft() }
+                            .controlSize(.small)
+                    }
+                }
                 DisclosureGroup("Memory Notes and Terminal Handoff") {
                     VStack(alignment: .leading, spacing: 7) {
                         Text("AgentBridge automatically saves successfully completed turns from app chats. TUI content in the embedded terminal is not imported. Use these notes for general shared context; use Quick continue in another provider to save a cross-provider handoff.")
                             .font(.caption).foregroundStyle(.secondary)
-                        TextEditor(text: $model.memoryNotes)
-                            .font(.system(.caption, design: .monospaced))
-                            .frame(minHeight: 54, maxHeight: 90)
+                        if model.memoryNotesAreLoaded {
+                            TextEditor(text: $model.memoryNotes)
+                                .font(.system(.caption, design: .monospaced))
+                                .frame(minHeight: 54, maxHeight: 90)
+                        } else {
+                            Label("The notes for this project and commit are not loaded. You can edit and save them once they load.", systemImage: "exclamationmark.triangle")
+                                .font(.caption).foregroundStyle(.orange)
+                                .frame(minHeight: 54, alignment: .leading)
+                        }
                         HStack {
                             Button("Save Notes") { model.saveMemoryNotes() }
+                                .disabled(!model.memoryNotesAreLoaded)
                             Button("Clear Memory for This Commit…", role: .destructive) { model.confirmClearMemory = true }
                             Spacer()
                         }
@@ -255,6 +270,7 @@ extension MainWindowView {
                             }
                             Toggle("Include the currently saved project notes", isOn: $model.includeMemoryNotes)
                                 .font(.caption)
+                                .disabled(!model.memoryNotesAreLoaded && !model.includeMemoryNotes)
                             Button("Create explicit memory handoff") { model.carryForwardSelectedMemory() }
                                 .disabled(model.memoryHandoffTargetSessionID == nil || !model.selectedMemoryTargetCanReceiveHandoff || (model.selectedMemoryTurnIDs.isEmpty && !model.includeMemoryNotes))
                         }
@@ -273,6 +289,20 @@ extension MainWindowView {
                 }
             }
             .padding(.vertical, 2)
+        }
+        // On the panel itself, because the handoff details may be collapsed.
+        .alert(
+            model.localized("Replace the handoff details with the local model's draft?"),
+            isPresented: Binding(
+                get: { model.localHelper.handoffQuestionSessionID != nil },
+                set: { if !$0 { model.localHelper.handoffQuestionSessionID = nil } }
+            ),
+            presenting: model.localHelper.handoffQuestionSessionID
+        ) { sessionID in
+            Button(model.localized("Replace"), role: .destructive) { model.localHelper.replaceHandoffText(for: sessionID) }
+            Button(model.localized("Keep my text"), role: .cancel) { model.localHelper.keepHandoffText(for: sessionID) }
+        } message: { _ in
+            Text(model.localized("What is done, what should happen next and the suggested prompt already have text. The draft replaces all three."))
         }
     }
 
@@ -546,15 +576,6 @@ extension MainWindowView {
             LocalHelperPreviewDisclosure(model: model, task: .handoffSummary, session: source)
                 .id(source.id)
             LocalHelperNotes(model: model, task: .handoffSummary, sessionID: source.id)
-        }
-        .alert(
-            model.localized("Replace the handoff details with the local model's draft?"),
-            isPresented: Bindable(model.localHelper).confirmReplacingHandoffText
-        ) {
-            Button(model.localized("Replace"), role: .destructive) { model.localHelper.confirmReplacingHandoff() }
-            Button(model.localized("Keep my text"), role: .cancel) { model.localHelper.keepHandoffText() }
-        } message: {
-            Text(model.localized("What is done, what should happen next and the suggested prompt already have text. The draft replaces all three."))
         }
     }
 }

@@ -80,8 +80,17 @@ final class LocalHelperModel {
 
     @ObservationIgnored private var pendingPullRequestDraft: (sessionID: UUID, draft: PullRequestDraftText)?
     var confirmReplacingPullRequestText = false
-    @ObservationIgnored private var pendingHandoffDraft: (sessionID: UUID, draft: LocalHelperHandoffDraft)?
-    var confirmReplacingHandoffText = false
+    /// Handoff drafts that would replace the user's text, by session, until the
+    /// user answers. In memory only.
+    private var waitingHandoffDrafts: [UUID: LocalHelperHandoffDraft] = [:]
+    /// The session the "replace?" question on screen is about.
+    var handoffQuestionSessionID: UUID?
+    /// The newest handoff request. A draft for one that was dropped is ignored.
+    @ObservationIgnored private var handoffRequest: (sessionID: UUID, id: UUID)?
+    /// Asks the local model for a handoff draft. Tests replace it to answer late.
+    @ObservationIgnored var requestHandoffDraft: @Sendable (BridgeService, UUID, CancellationFlag) async throws -> LocalHelperOutcome<LocalHelperHandoffDraft> = {
+        try await $0.draftHandoffWithLocalModel(sessionID: $1, cancellation: $2)
+    }
     var failureExplanation: LocalHelperFill.Answer?
     var changeSummary: LocalHelperFill.Answer?
     var confirmReplacingChangeRequest = false
@@ -116,11 +125,13 @@ final class LocalHelperModel {
     /// The questions on screen are about the session that was shown.
     func selectedSessionDidChange() {
         cancelReplacingChangeRequest()
-        keepHandoffText()
+        // A handoff draft stays with its session, which is asked about it again.
+        handoffQuestionSessionID = app.selectedSessionID.flatMap { waitingHandoffDrafts[$0] == nil ? nil : $0 }
         keepPullRequestText()
     }
 
     func forget(sessionID: UUID) {
+        dropHandoffDraft(sessionID: sessionID)
         notes[sessionID] = nil
         if failureExplanation?.sessionID == sessionID { failureExplanation = nil }
         if changeSummary?.sessionID == sessionID { changeSummary = nil }
@@ -286,32 +297,71 @@ final class LocalHelperModel {
 
     // MARK: 3. Handoff summary
 
+    private static let handoffWaitingNote = "The local model's draft is ready. Your text stays until you choose whether to replace it."
+
     func draftHandoff(session: SessionRecord) {
-        pendingHandoffDraft = nil
-        run(.handoffSummary, sessionID: session.id, operation: { service, cancellation in
-            try await service.draftHandoffWithLocalModel(sessionID: session.id, cancellation: cancellation)
+        guard app.service != nil, !isRunning(.handoffSummary) else { return }
+        dropHandoffDraft(sessionID: session.id)
+        let request = UUID()
+        handoffRequest = (session.id, request)
+        run(.handoffSummary, sessionID: session.id, operation: { [requestHandoffDraft] service, cancellation in
+            try await requestHandoffDraft(service, session.id, cancellation)
         }, onDraft: { [weak self] draft in
             guard let self else { return }
+            guard self.handoffRequest?.id == request else {
+                self.setNotes(nil, .handoffSummary, for: session.id)
+                return
+            }
             if !LocalHelperFill.handoffNeedsConfirmation(current: self.app[continuation: session.id]) {
                 self.fillHandoff(with: draft, sessionID: session.id)
-            } else if self.app.selectedSessionID == session.id {
-                self.pendingHandoffDraft = (session.id, draft)
-                self.confirmReplacingHandoffText = true
+            } else {
+                self.waitingHandoffDrafts[session.id] = draft
+                self.notes[session.id, default: [:]][.handoffSummary, default: []].insert(Self.handoffWaitingNote, at: 0)
+                if self.app.selectedSessionID == session.id { self.handoffQuestionSessionID = session.id }
             }
         })
     }
 
-    func confirmReplacingHandoff() {
-        confirmReplacingHandoffText = false
-        if let pending = pendingHandoffDraft, app.selectedSessionID == pending.sessionID {
-            fillHandoff(with: pending.draft, sessionID: pending.sessionID)
+    func hasWaitingHandoffDraft(for sessionID: UUID) -> Bool { waitingHandoffDrafts[sessionID] != nil }
+
+    /// Asks about the selected session's waiting draft again, for when the
+    /// question was not shown or went away without an answer.
+    func askAboutWaitingHandoffDraft() {
+        handoffQuestionSessionID = nil
+        Task { @MainActor [weak self] in
+            guard let self, let sessionID = self.app.selectedSessionID, self.hasWaitingHandoffDraft(for: sessionID) else { return }
+            self.handoffQuestionSessionID = sessionID
         }
-        pendingHandoffDraft = nil
     }
 
-    func keepHandoffText() {
-        confirmReplacingHandoffText = false
-        pendingHandoffDraft = nil
+    /// An answer counts only for the session it was asked about, while it is shown.
+    private func takeAnsweredHandoffDraft(for sessionID: UUID) -> LocalHelperHandoffDraft? {
+        guard app.selectedSessionID == sessionID, let draft = waitingHandoffDrafts.removeValue(forKey: sessionID) else { return nil }
+        if handoffQuestionSessionID == sessionID { handoffQuestionSessionID = nil }
+        notes[sessionID]?[.handoffSummary]?.removeAll { $0 == Self.handoffWaitingNote }
+        return draft
+    }
+
+    func replaceHandoffText(for sessionID: UUID) {
+        guard let draft = takeAnsweredHandoffDraft(for: sessionID) else { return }
+        fillHandoff(with: draft, sessionID: sessionID)
+    }
+
+    func keepHandoffText(for sessionID: UUID) {
+        guard takeAnsweredHandoffDraft(for: sessionID) != nil else { return }
+        notes[sessionID, default: [:]][.handoffSummary, default: []].insert("You kept your text, so the local model's draft was discarded.", at: 0)
+    }
+
+    /// Drops the session's draft, waiting or still being written, and what was
+    /// said about it: a new request, a saved handoff or removal replaced it.
+    func dropHandoffDraft(sessionID: UUID) {
+        waitingHandoffDrafts[sessionID] = nil
+        if handoffQuestionSessionID == sessionID { handoffQuestionSessionID = nil }
+        setNotes(nil, .handoffSummary, for: sessionID)
+        if handoffRequest?.sessionID == sessionID {
+            handoffRequest = nil
+            if isRunning(.handoffSummary) { cancel(.handoffSummary) }
+        }
     }
 
     private func fillHandoff(with draft: LocalHelperHandoffDraft, sessionID: UUID) {
