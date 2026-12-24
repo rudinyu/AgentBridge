@@ -150,6 +150,7 @@ extension AppModel {
             }
             var removed = 0
             var failures: [(label: String, message: String)] = []
+            var unsentTextLeft: [String] = []
             for (index, item) in items.enumerated() {
                 let progress = self.localizedFormat("Removing session %@ of %@…", String(index + 1), String(items.count))
                 self.bulkSessionRemovalProgress = progress
@@ -161,12 +162,10 @@ extension AppModel {
                     continue
                 }
                 do {
-                    try await service.removeSession(sessionID: item.id, reviewed: item.preview)
+                    let outcome = try await service.removeSession(sessionID: item.id, reviewed: item.preview)
                     removed += 1
-                    if self.selectedSessionID == item.id {
-                        self.selectedSessionID = nil
-                        self.changes.changeDiff = nil
-                    }
+                    if outcome == .removedKeepingUnsentText { unsentTextLeft.append(label) }
+                    self.forgetRemovedSession(item.id)
                 } catch {
                     failures.append((label, self.localized(error.localizedDescription)))
                 }
@@ -177,9 +176,10 @@ extension AppModel {
                 removed: removed,
                 attempted: items.count,
                 notRemovable: notRemovable,
-                failures: failures
+                failures: failures,
+                unsentTextLeft: unsentTextLeft
             )
-            if failures.isEmpty {
+            if failures.isEmpty, unsentTextLeft.isEmpty {
                 self.status = summary
             } else {
                 self.errorMessage = summary
@@ -192,7 +192,8 @@ extension AppModel {
         removed: Int,
         attempted: Int,
         notRemovable: Int,
-        failures: [(label: String, message: String)]
+        failures: [(label: String, message: String)],
+        unsentTextLeft: [String] = []
     ) -> String {
         var lines = [localizedFormat("Removed %@ of %@ sessions.", String(removed), String(attempted))]
         if notRemovable > 0 {
@@ -200,6 +201,9 @@ extension AppModel {
         }
         for failure in failures {
             lines.append(localizedFormat("Could not remove %@: %@", failure.label, failure.message))
+        }
+        for label in unsentTextLeft {
+            lines.append(localizedFormat("%@ was removed, but its unsent text and comments could not be deleted.", label))
         }
         return lines.joined(separator: "\n")
     }

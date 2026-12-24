@@ -27,6 +27,45 @@ enum ChangePlanDraftFill {
     }
 }
 
+/// What the user entered and the results shown for one isolated-changes session.
+/// In memory only, and dropped when the session is removed.
+struct SessionReviewValues {
+    var verificationResult: VerificationResult?
+    var localChangeResult: LocalChangeRunResult?
+    var branchName = ""
+    var customVerifierPath = ""
+    var customVerifierArgumentsText = ""
+    /// The digest of the diff whose partly shown files the user confirmed.
+    var partiallyShownFilesConfirmedDigest: String?
+    /// A plan draft that finished while another session was selected.
+    var waitingPlanDraft: WaitingPlanDraft?
+
+    struct WaitingPlanDraft {
+        let draft: DraftedChangePlan
+        let fieldsAtStart: ChangePlanDraftFill.Fields
+        /// It was offered in the form, and is dropped when the session is left.
+        var wasOffered = false
+    }
+}
+
+/// The commit, push and pull request form of one session.
+struct PullRequestSheetState {
+    var preview: PullRequestPreview?
+    var isLoading = false
+    /// The newest load of `preview`; an older one that answers late is dropped.
+    var load: UUID?
+    var remote = ""
+    var base = ""
+    var commitMessage = ""
+    var title = ""
+    var body = ""
+    var draft = true
+    var isOpening = false
+    var runningStep: PullRequestStep?
+    var failedStep: PullRequestStep?
+    var error: String?
+}
+
 /// Review of an isolated-change session: the plan draft and its approval,
 /// the current diff, per-file restore, patch export, verification results,
 /// acceptance and applying to a local branch. Running the approved change
@@ -38,8 +77,10 @@ final class ChangeReviewModel {
     var changePlanSummary = ""
     var changePlanStepsText = ""
     var changePlanIncludesSharedMemory = false
-    var changeDiff: WorkspaceChangeDiff?
-    var verificationResult: VerificationResult?
+    /// The diff shown last and the session it was read from. Read it with
+    /// `changeDiff(for:)`, which never returns another session's.
+    private var shownDiff: (sessionID: UUID, diff: WorkspaceChangeDiff)?
+    private var valuesBySession: [UUID: SessionReviewValues] = [:]
     var localFileCandidates: [LocalChangeFileCandidate] = []
     var localFileCandidatesError: String?
     var isLoadingLocalFileCandidates = false
@@ -51,7 +92,6 @@ final class ChangeReviewModel {
     var localFixPreview: LocalChangeInputPreview?
     var localChangePreviewError: String?
     var localFixPreviewError: String?
-    var localChangeResult: LocalChangeRunResult?
     var isLoadingLocalChangePreview = false
     var isLoadingLocalFixPreview = false
     @ObservationIgnored private var localChangePreviewRevision = 0
@@ -61,35 +101,103 @@ final class ChangeReviewModel {
     @ObservationIgnored let localPreviewDebouncer = DebouncedTask(delayNanoseconds: 300_000_000)
     @ObservationIgnored private var localFileCandidatesRevision = 0
     @ObservationIgnored private var localFileCandidatesTask: Task<Void, Never>?
-    var branchName = ""
-    var customVerifierPath = ""
-    var customVerifierArgumentsText = ""
-    var isVerifying = false
-    /// What the user asks the model to plan; it is never saved.
-    var changeRequestText = ""
-    /// The session a plan is being drafted for, while its read-only run lasts.
-    var draftingSessionID: UUID?
+    /// Sessions whose verifier is running; several can run at once.
+    var verifyingSessionIDs: Set<UUID> = []
+    var isVerifying: Bool { !verifyingSessionIDs.isEmpty }
+    /// Each session's change request text and diff comments. They are kept on
+    /// this Mac until they are cleared or the session is removed, and are sent
+    /// only as the request of a plan draft the user starts.
+    let drafts = ReviewDraftModel()
+    /// The session whose diff could not be loaded, until a load succeeds.
+    private var changeDiffFailedSessionID: UUID?
+
+    enum ChangeDiffState: Equatable {
+        case loaded(WorkspaceChangeDiff)
+        case loading
+        case failed
+        /// The session is running, and its diff is read when it finishes.
+        case waitingForRun
+    }
+    /// The sessions a plan is being drafted for, while their read-only runs last.
+    var draftingSessionIDs: Set<UUID> = []
     var confirmReplacingPlanFields = false
     /// A finished draft waiting for the user to agree to replace newer text.
     private(set) var pendingDraft: DraftedChangePlan?
-    private var partiallyShownFilesConfirmedDigest: String?
     /// The commit, push and pull request sheet. Nothing runs until its confirm button.
     var isShowingPullRequestSheet = false
-    var pullRequestPreview: PullRequestPreview?
-    var isLoadingPullRequestPreview = false
-    var pullRequestRemote = ""
-    var pullRequestBase = ""
-    var pullRequestCommitMessage = ""
-    var pullRequestTitle = ""
-    var pullRequestBody = ""
-    var pullRequestDraft = true
-    var isOpeningPullRequest = false
-    var pullRequestRunningStep: PullRequestStep?
-    var pullRequestFailedStep: PullRequestStep?
-    var pullRequestError: String?
+    /// The session the sheet is for. It stays while the sheet closes.
+    private(set) var pullRequestSessionID: UUID?
+    private var pullRequestStates: [UUID: PullRequestSheetState] = [:]
+    /// Reads a preview for a session, remote and base. Tests replace it to answer late.
+    @ObservationIgnored var readPullRequestPreview: @MainActor (BridgeService, UUID, String?, String?) async throws -> PullRequestPreview = {
+        try await $0.pullRequestPreview(sessionID: $1, remote: $2, base: $3)
+    }
 
     var isDraftingSelectedPlan: Bool {
-        draftingSessionID != nil && draftingSessionID == app.selectedSession?.id
+        app.selectedSession.map { isDrafting($0.id) } ?? false
+    }
+
+    func isDrafting(_ sessionID: UUID) -> Bool { draftingSessionIDs.contains(sessionID) }
+
+    func showChangeDiff(_ diff: WorkspaceChangeDiff?, for sessionID: UUID) {
+        changeDiffFailedSessionID = nil
+        shownDiff = diff.map { (sessionID, $0) }
+        drafts.keepPatches(for: diff)
+    }
+
+    /// The shown diff, if it is this session's: comments and local model
+    /// requests quote its code, and accepting or applying is about it.
+    func changeDiff(for sessionID: UUID) -> WorkspaceChangeDiff? {
+        shownDiff?.sessionID == sessionID ? shownDiff?.diff : nil
+    }
+
+    func clearChangeDiff() { shownDiff = nil }
+
+    /// One session's results and form values. Work that takes time captures the
+    /// session first and stores under it, whichever session is selected then.
+    subscript(sessionID: UUID) -> SessionReviewValues {
+        get { valuesBySession[sessionID] ?? SessionReviewValues() }
+        set { valuesBySession[sessionID] = newValue }
+    }
+
+    /// Forgets everything held for a removed session.
+    func forget(sessionID: UUID) {
+        drafts.forget(sessionID: sessionID)
+        valuesBySession[sessionID] = nil
+        pullRequestStates[sessionID] = nil
+        if pullRequestSessionID == sessionID {
+            isShowingPullRequestSheet = false
+            pullRequestSessionID = nil
+        }
+        if shownDiff?.sessionID == sessionID { shownDiff = nil }
+        if changeDiffFailedSessionID == sessionID { changeDiffFailedSessionID = nil }
+    }
+
+    func changeDiffFailed(for sessionID: UUID) { changeDiffFailedSessionID = sessionID }
+
+    /// What the diff panel can say about the session's changes.
+    func changeDiffState(for session: SessionRecord) -> ChangeDiffState {
+        if let diff = changeDiff(for: session.id) { return .loaded(diff) }
+        if app.activeRunFlags[session.id] != nil || session.status == .running { return .waitingForRun }
+        return changeDiffFailedSessionID == session.id ? .failed : .loading
+    }
+
+    /// Fills the "What should change?" text. It sends and drafts nothing.
+    func addCommentsToRequest(sessionID: UUID) {
+        guard !isDrafting(sessionID), let diff = changeDiff(for: sessionID) else { return }
+        drafts.addCommentsToRequest(sessionID: sessionID, diff: diff)
+    }
+
+    /// Saves the draft of the session that was shown, and drops its diff until
+    /// the selected session's own is loaded.
+    func selectedSessionDidChange() {
+        drafts.saveNow()
+        if shownDiff?.sessionID != app.selectedSessionID { shownDiff = nil }
+        if changeDiffFailedSessionID != app.selectedSessionID { changeDiffFailedSessionID = nil }
+        // The sheet is about the session it was opened for. Steps already
+        // confirmed there go on, and report to that session.
+        if pullRequestSessionID != app.selectedSessionID { isShowingPullRequestSheet = false }
+        if let sessionID = app.selectedSessionID { drafts.pickUpSavedDraft(for: sessionID) }
     }
 
     var selectedChangePlanDraftMatchesSaved: Bool {
@@ -110,7 +218,7 @@ final class ChangeReviewModel {
     }
 
     var verifiedCurrentDiff: Bool {
-        guard let session = app.selectedSession, let diff = changeDiff,
+        guard let session = app.selectedSession, let diff = changeDiff(for: session.id),
               session.verificationPassed == true,
               session.verificationDiffDigest == diff.digest,
               let verifiedAt = session.verificationCompletedAt,
@@ -118,19 +226,27 @@ final class ChangeReviewModel {
         return verifiedAt >= lastChangeAt
     }
 
-    /// Bound to the digest, so a confirmation lapses as soon as the diff changes.
-    var partiallyShownFilesConfirmed: Bool {
-        get { changeDiff != nil && partiallyShownFilesConfirmedDigest == changeDiff?.digest }
-        set { partiallyShownFilesConfirmedDigest = newValue ? changeDiff?.digest : nil }
+    /// Bound to the session and the digest, so a confirmation lapses as soon as
+    /// the diff changes and never counts for another session with an equal diff.
+    subscript(partiallyShownFilesConfirmed sessionID: UUID) -> Bool {
+        get {
+            guard let digest = changeDiff(for: sessionID)?.digest else { return false }
+            return self[sessionID].partiallyShownFilesConfirmedDigest == digest
+        }
+        set { self[sessionID].partiallyShownFilesConfirmedDigest = newValue ? changeDiff(for: sessionID)?.digest : nil }
     }
 
-    var awaitingPartiallyShownFilesConfirmation: Bool {
-        changeDiff?.partiallyShownFiles.isEmpty == false && !partiallyShownFilesConfirmed
+    func awaitingPartiallyShownFilesConfirmation(for sessionID: UUID) -> Bool {
+        changeDiff(for: sessionID)?.partiallyShownFiles.isEmpty == false && !self[partiallyShownFilesConfirmed: sessionID]
     }
 
     func loadChangePlanDraftFromSelectedSession() {
         // A draft waiting for an answer belongs to the session that was shown.
-        cancelReplacingPlanFields()
+        confirmReplacingPlanFields = false
+        pendingDraft = nil
+        for (id, values) in valuesBySession where id != app.selectedSessionID && values.waitingPlanDraft?.wasOffered == true {
+            valuesBySession[id]?.waitingPlanDraft = nil
+        }
         if let plan = app.selectedSession?.changePlan {
             changePlanTitle = plan.title
             changePlanSummary = plan.summary
@@ -142,6 +258,12 @@ final class ChangeReviewModel {
             changePlanStepsText = ""
             changePlanIncludesSharedMemory = false
         }
+        // Kept until the session is left, because one selection change can load the form twice.
+        if let id = app.selectedSessionID, let waiting = valuesBySession[id]?.waitingPlanDraft {
+            valuesBySession[id]?.waitingPlanDraft?.wasOffered = true
+            receiveDraft(waiting.draft, fieldsAtStart: waiting.fieldsAtStart)
+        }
+        localFileSearchText = ""
         selectedLocalPaths = []
         localNewFilePathsText = ""
         localFixNote = ""
@@ -151,7 +273,6 @@ final class ChangeReviewModel {
         localFixPreview = nil
         localChangePreviewError = nil
         localFixPreviewError = nil
-        localChangeResult = nil
         isLoadingLocalChangePreview = false
         isLoadingLocalFixPreview = false
         localFileCandidates = []
@@ -276,7 +397,7 @@ final class ChangeReviewModel {
         }
         let failure: LocalHelperVerificationFailure?
         if forFix, session.verificationPassed == false,
-           let result = verificationResult, !result.succeeded, !result.wasCancelled, result.skippedReason == nil {
+           let result = self[session.id].verificationResult, !result.succeeded, !result.wasCancelled, result.skippedReason == nil {
             failure = LocalHelperVerificationFailure(result: result, workspacePath: session.workspacePath)
         } else {
             failure = nil
@@ -297,6 +418,9 @@ final class ChangeReviewModel {
             isLoadingLocalChangePreview = true
         }
         let selected = selectedLocalPaths.sorted()
+        let newPaths = localNewFilePaths
+        let note = localFixNote
+        let request = drafts.draft(for: session.id).runRequest
         while app.changeDiffLoadsInFlight.contains(session.id) {
             let isCurrent = forFix
                 ? revision == localFixPreviewRevision
@@ -316,18 +440,18 @@ final class ChangeReviewModel {
                 preview = try await service.previewLocalFixInput(
                     sessionID: session.id,
                     failure: failure,
-                    note: localFixNote,
+                    note: note,
                     filePaths: selected,
-                    newFilePaths: localNewFilePaths
+                    newFilePaths: newPaths
                 )
             } else {
                 preview = try await service.previewLocalChangeInput(
                     sessionID: session.id,
                     planID: plan.id,
                     reviewedDigest: plan.reviewDigest,
-                    request: app.prompt,
+                    request: request,
                     filePaths: selected,
-                    newFilePaths: localNewFilePaths
+                    newFilePaths: newPaths
                 )
             }
             let isCurrent = forFix
@@ -365,6 +489,7 @@ final class ChangeReviewModel {
     /// there is only replaced after they agree to it.
     func requestChangePlanDraft() {
         pendingDraft = nil
+        dropWaitingPlanDraft()
         if ChangePlanDraftFill.replacesUserText(title: changePlanTitle, summary: changePlanSummary, stepsText: changePlanStepsText) {
             confirmReplacingPlanFields = true
         } else {
@@ -376,6 +501,7 @@ final class ChangeReviewModel {
     /// draft that arrived after the form changed.
     func confirmReplacingPlanFieldsWithDraft() {
         confirmReplacingPlanFields = false
+        dropWaitingPlanDraft()
         if let draft = pendingDraft {
             pendingDraft = nil
             fillPlanFields(with: draft)
@@ -388,6 +514,17 @@ final class ChangeReviewModel {
     func cancelReplacingPlanFields() {
         confirmReplacingPlanFields = false
         pendingDraft = nil
+        dropWaitingPlanDraft()
+    }
+
+    private func dropWaitingPlanDraft() {
+        if let id = app.selectedSessionID { valuesBySession[id]?.waitingPlanDraft = nil }
+    }
+
+    /// Keeps a draft that finished while another session was selected, to offer
+    /// it in the form of its own session when the user returns.
+    func keepDraft(_ draft: DraftedChangePlan, fieldsAtStart: ChangePlanDraftFill.Fields, for sessionID: UUID) {
+        self[sessionID].waitingPlanDraft = SessionReviewValues.WaitingPlanDraft(draft: draft, fieldsAtStart: fieldsAtStart)
     }
 
     var planFields: ChangePlanDraftFill.Fields {
@@ -440,6 +577,7 @@ final class ChangeReviewModel {
             changePlanTitle = plan.title
             changePlanSummary = plan.summary
             changePlanStepsText = plan.steps.joined(separator: "\n")
+            dropWaitingPlanDraft()
             app.status = "The plan was saved as awaiting review; writes are not authorized yet."
             app.refresh()
             if session.provider == .local { refreshLocalPreviews() }
@@ -517,13 +655,13 @@ final class ChangeReviewModel {
         }
     }
 
-    func chooseCustomVerifier() {
+    func chooseCustomVerifier(for sessionID: UUID) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.prompt = "Choose Executable"
-        if panel.runModal() == .OK, let url = panel.url { customVerifierPath = url.path }
+        if panel.runModal() == .OK, let url = panel.url { self[sessionID].customVerifierPath = url.path }
     }
 
     func acceptChanges() {
@@ -532,7 +670,7 @@ final class ChangeReviewModel {
             return
         }
         guard let service = app.service, let session = app.selectedSession else { return }
-        let confirmedDigest = partiallyShownFilesConfirmedDigest
+        let confirmedDigest = self[session.id].partiallyShownFilesConfirmedDigest
         Task { @MainActor [weak self] in
             do {
                 _ = try await service.acceptChanges(sessionID: session.id, partiallyShownFilesConfirmedDigest: confirmedDigest)
@@ -548,8 +686,8 @@ final class ChangeReviewModel {
             return
         }
         guard let service = app.service, let session = app.selectedSession else { return }
-        let requestedBranchName = branchName
-        let confirmedDigest = partiallyShownFilesConfirmedDigest
+        let requestedBranchName = self[session.id].branchName
+        let confirmedDigest = self[session.id].partiallyShownFilesConfirmedDigest
         Task { @MainActor [weak self] in
             do {
                 let result = try await service.applyChangesToLocalBranch(
@@ -563,63 +701,113 @@ final class ChangeReviewModel {
         }
     }
 
+    /// The state of the sheet's session. Without one it is empty, and writes are dropped.
+    private var pullRequest: PullRequestSheetState {
+        get { pullRequestSessionID.flatMap { pullRequestStates[$0] } ?? PullRequestSheetState() }
+        set { if let id = pullRequestSessionID, pullRequestStates[id] != nil { pullRequestStates[id] = newValue } }
+    }
+
+    var pullRequestPreview: PullRequestPreview? { pullRequest.preview }
+    var isLoadingPullRequestPreview: Bool { pullRequest.isLoading }
+    var pullRequestRemote: String { pullRequest.remote }
+    var pullRequestBase: String { get { pullRequest.base } set { pullRequest.base = newValue } }
+    var pullRequestCommitMessage: String { get { pullRequest.commitMessage } set { pullRequest.commitMessage = newValue } }
+    var pullRequestTitle: String { get { pullRequest.title } set { pullRequest.title = newValue } }
+    var pullRequestBody: String { get { pullRequest.body } set { pullRequest.body = newValue } }
+    var pullRequestDraft: Bool { get { pullRequest.draft } set { pullRequest.draft = newValue } }
+    /// The steps are running for the session the sheet is for.
+    var isOpeningPullRequest: Bool { pullRequest.isOpening }
+    var pullRequestRunningStep: PullRequestStep? { pullRequest.runningStep }
+    var pullRequestFailedStep: PullRequestStep? { pullRequest.failedStep }
+    var pullRequestError: String? { pullRequest.error }
+
+    /// One pull request is opened at a time, whichever session it is for.
+    func isOpeningPullRequest(forSessionOtherThan sessionID: UUID) -> Bool {
+        pullRequestStates.contains { $0.key != sessionID && $0.value.isOpening }
+    }
+
     var pullRequestForm: PullRequestPresentation.Form {
         PullRequestPresentation.Form(remote: pullRequestRemote, base: pullRequestBase, commitMessage: pullRequestCommitMessage, title: pullRequestTitle)
     }
 
     var canStartPullRequest: Bool {
-        PullRequestPresentation.canStart(preview: pullRequestPreview, form: pullRequestForm, isRunning: isOpeningPullRequest || isLoadingPullRequestPreview)
+        guard let sessionID = pullRequestSessionID, pullRequestPreview?.sessionID == sessionID else { return false }
+        return PullRequestPresentation.canStart(
+            preview: pullRequestPreview,
+            form: pullRequestForm,
+            isRunning: isOpeningPullRequest || isLoadingPullRequestPreview || isOpeningPullRequest(forSessionOtherThan: sessionID)
+        )
     }
 
     /// Opens the sheet with the proposed remote, base, message, title and body.
-    /// Building the preview runs Git and `gh auth status` only.
+    /// Building the preview runs Git and `gh auth status` only. While the steps
+    /// run for this session, it shows their progress instead of starting over.
     func showPullRequestSheet() {
         guard !app.hasActiveAutonomousWorkflow else {
             app.errorMessage = app.localized("Changes are locked while an autonomous workflow is active.")
             return
         }
-        guard let session = app.selectedSession, session.appliedBranchName != nil else { return }
-        pullRequestPreview = nil
-        pullRequestRunningStep = nil
-        pullRequestFailedStep = nil
-        pullRequestError = nil
-        pullRequestDraft = true
+        guard let session = app.selectedSession, session.appliedBranchName != nil,
+              !isOpeningPullRequest(forSessionOtherThan: session.id) else { return }
+        app.localHelper.keepPullRequestText()
+        pullRequestSessionID = session.id
         isShowingPullRequestSheet = true
+        guard pullRequestStates[session.id]?.isOpening != true else { return }
+        pullRequestStates[session.id] = PullRequestSheetState()
         loadPullRequestPreview(sessionID: session.id, remote: nil, fillText: true)
     }
 
     /// A different remote can have a different default branch, so the base is proposed again.
     func selectPullRequestRemote(_ remote: String) {
-        guard remote != pullRequestRemote, let sessionID = pullRequestPreview?.sessionID else { return }
-        pullRequestRemote = remote
+        guard remote != pullRequestRemote, let sessionID = pullRequestSessionID,
+              pullRequestPreview?.sessionID == sessionID, !isOpeningPullRequest else { return }
+        pullRequest.remote = remote
         loadPullRequestPreview(sessionID: sessionID, remote: remote, fillText: false)
+    }
+
+    /// Marks a new load of the session's preview. Only the newest may be applied,
+    /// so a slow answer cannot replace what was loaded or chosen after it.
+    private func newPullRequestLoad(for sessionID: UUID) -> UUID {
+        let load = UUID()
+        pullRequestStates[sessionID]?.load = load
+        return load
     }
 
     private func loadPullRequestPreview(sessionID: UUID, remote: String?, fillText: Bool) {
         guard let service = app.service else { return }
-        isLoadingPullRequestPreview = true
-        Task { @MainActor [weak self] in
-            defer { self?.isLoadingPullRequestPreview = false }
-            do {
-                let preview = try await service.pullRequestPreview(sessionID: sessionID, remote: remote)
-                guard let self else { return }
-                self.pullRequestPreview = preview
-                self.pullRequestRemote = preview.selectedRemote ?? ""
-                self.pullRequestBase = preview.proposedBase ?? ""
-                if fillText {
-                    self.pullRequestCommitMessage = preview.commitMessage
-                    self.pullRequestTitle = preview.pullRequestTitle
-                    self.pullRequestBody = preview.pullRequestBody
-                }
-            } catch {
-                self?.pullRequestError = error.localizedDescription
-            }
+        let load = newPullRequestLoad(for: sessionID)
+        pullRequestStates[sessionID]?.isLoading = true
+        Task { @MainActor [weak self, readPullRequestPreview] in
+            let result: Result<PullRequestPreview, Error>
+            do { result = .success(try await readPullRequestPreview(service, sessionID, remote, nil)) }
+            catch { result = .failure(error) }
+            self?.finishPullRequestLoad(load, sessionID: sessionID, fillText: fillText, result: result)
         }
     }
 
-    /// Runs the steps that are not done yet; after a failure the same button retries.
+    private func finishPullRequestLoad(_ load: UUID, sessionID: UUID, fillText: Bool, result: Result<PullRequestPreview, Error>) {
+        guard var state = pullRequestStates[sessionID], state.load == load else { return }
+        state.isLoading = false
+        switch result {
+        case .success(let preview):
+            state.preview = preview
+            state.remote = preview.selectedRemote ?? ""
+            state.base = preview.proposedBase ?? ""
+            if fillText {
+                state.commitMessage = preview.commitMessage
+                state.title = preview.pullRequestTitle
+                state.body = preview.pullRequestBody
+            }
+        case .failure(let error):
+            state.error = error.localizedDescription
+        }
+        pullRequestStates[sessionID] = state
+    }
+
+    /// Runs the steps that are not done yet; after a failure the same button
+    /// retries. Everything it reports goes to the session it was started for.
     func openPullRequest() {
-        guard canStartPullRequest, let service = app.service, let preview = pullRequestPreview else { return }
+        guard canStartPullRequest, let service = app.service, let sessionID = pullRequestSessionID else { return }
         let request = PullRequestRequest(
             remote: pullRequestRemote,
             base: pullRequestBase.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -628,15 +816,14 @@ final class ChangeReviewModel {
             body: pullRequestBody,
             draft: pullRequestDraft
         )
-        let sessionID = preview.sessionID
-        isOpeningPullRequest = true
-        pullRequestFailedStep = nil
-        pullRequestError = nil
-        pullRequestRunningStep = .commit
+        pullRequest.isOpening = true
+        pullRequest.failedStep = nil
+        pullRequest.error = nil
+        pullRequest.runningStep = .commit
         // The model lives as long as the App window, so holding it until a step reports is fine.
         let onStepStarted: @Sendable (PullRequestStep) -> Void = { [self] step in
             Task { @MainActor in
-                if self.isOpeningPullRequest { self.pullRequestRunningStep = step }
+                if self.pullRequestStates[sessionID]?.isOpening == true { self.pullRequestStates[sessionID]?.runningStep = step }
             }
         }
         Task { @MainActor [weak self] in
@@ -644,14 +831,20 @@ final class ChangeReviewModel {
                 let outcome = try await service.openPullRequest(sessionID: sessionID, request: request, onStepStarted: onStepStarted)
                 self?.app.status = "Opened pull request \(outcome.pullRequestURL). Nothing was merged."
             } catch {
-                self?.pullRequestFailedStep = PullRequestPresentation.failedStep(of: error)
-                self?.pullRequestError = error.localizedDescription
+                self?.pullRequestStates[sessionID]?.failedStep = PullRequestPresentation.failedStep(of: error)
+                self?.pullRequestStates[sessionID]?.error = error.localizedDescription
+                // The sheet closed when another session was selected, so it cannot show this.
+                if let self, !(self.isShowingPullRequestSheet && self.pullRequestSessionID == sessionID) {
+                    self.app.errorMessage = error.localizedDescription
+                }
             }
             guard let self else { return }
-            self.isOpeningPullRequest = false
-            self.pullRequestRunningStep = nil
-            if let refreshed = try? await service.pullRequestPreview(sessionID: sessionID, remote: request.remote, base: request.base) {
-                self.pullRequestPreview = refreshed
+            self.pullRequestStates[sessionID]?.isOpening = false
+            self.pullRequestStates[sessionID]?.runningStep = nil
+            let load = self.newPullRequestLoad(for: sessionID)
+            if let refreshed = try? await self.readPullRequestPreview(service, sessionID, request.remote, request.base),
+               self.pullRequestStates[sessionID]?.load == load {
+                self.pullRequestStates[sessionID]?.preview = refreshed
             }
             self.app.refreshSelectedEvents()
             self.app.refresh()
@@ -673,5 +866,6 @@ final class ChangeReviewModel {
     /// Connects this model to the `AppModel` that owns it; called once from `AppModel.init`.
     func attach(to app: AppModel) {
         owner = app
+        drafts.attach { [weak app] in app?.service }
     }
 }

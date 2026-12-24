@@ -59,7 +59,6 @@ final class AppModel {
     /// The saved defaults being edited; refreshed from settings until edited.
     var defaultModelDrafts: [AgentProvider: ProviderModelChoice] = [:]
     var defaultModelDraftsEdited = false
-    var prompt = ""
     var status = "Ready."
     var errorMessage: String?
     var outputText = ""
@@ -76,10 +75,12 @@ final class AppModel {
     var selectedMemoryTurnIDs = Set<UUID>()
     var includeMemoryNotes = false
     var continuationTargetProvider: AgentProvider = .codex
-    var continuationDoneSummary = ""
-    var continuationNextStep = ""
-    var continuationSuggestedPrompt = ""
-    var isReviewingProviderHandoffPrompt = false
+    /// The optional handoff details, unsent and in memory, by source session.
+    private var continuations: [UUID: LocalHelperFill.HandoffFields] = [:]
+    subscript(continuation sessionID: UUID) -> LocalHelperFill.HandoffFields {
+        get { continuations[sessionID] ?? LocalHelperFill.HandoffFields(done: "", next: "", prompt: "") }
+        set { continuations[sessionID] = newValue }
+    }
     var providerHandoffDocument: ProjectHandoffMarkdownDocument?
     var providerHandoffScopeIdentifier: String?
     /// The last handoff-load failure shown for a session, so a failure that
@@ -105,7 +106,7 @@ final class AppModel {
     @ObservationIgnored private(set) var refreshGeneration = 0
     @ObservationIgnored private var isRefreshingInBackground = false
     private var store: AuditStore?
-    @ObservationIgnored private var activeRunFlags: [UUID: CancellationFlag] = [:]
+    @ObservationIgnored private(set) var activeRunFlags: [UUID: CancellationFlag] = [:]
     @ObservationIgnored private var autonomousCancellationFlags: [UUID: CancellationFlag] = [:]
     /// Sessions with a change-diff loader running: loading, or pausing before a
     /// requested reload. Loading holds the session's run lease, so a second load
@@ -518,6 +519,7 @@ final class AppModel {
             projectMemoryHandoffs = session.handoffs
             loadProviderHandoffMarkdown(for: sessionID)
             refreshChangeDiffIfNeeded(for: sessionID)
+            changes.drafts.pickUpSavedDraft(for: sessionID)
         case .failure(let error):
             errorMessage = error.localizedDescription
         }
@@ -596,7 +598,7 @@ final class AppModel {
     /// which would leave other work on the session little chance to start.
     private func refreshChangeDiffIfNeeded(for selectedSessionID: UUID) {
         guard changeDiffIsWanted(for: selectedSessionID) else {
-            changes.changeDiff = nil
+            changes.clearChangeDiff()
             changeDiffReloadsRequested.remove(selectedSessionID)
             return
         }
@@ -612,11 +614,14 @@ final class AppModel {
                 let started = Date()
                 do {
                     let diff = try await service.changesDiff(sessionID: selectedSessionID)
-                    if self.selectedSessionID == selectedSessionID { self.changes.changeDiff = diff }
+                    if self.selectedSessionID == selectedSessionID { self.changes.showChangeDiff(diff, for: selectedSessionID) }
                 } catch let error as AgentBridgeError where error.isSessionBusy {
                     // Held by other work on this session; keep what is shown.
                 } catch {
-                    if self.selectedSessionID == selectedSessionID { self.errorMessage = error.localizedDescription }
+                    if self.selectedSessionID == selectedSessionID {
+                        self.errorMessage = error.localizedDescription
+                        self.changes.changeDiffFailed(for: selectedSessionID)
+                    }
                 }
                 guard self.changeDiffReloadsRequested.remove(selectedSessionID) != nil else { return }
                 let pause = max(Self.minimumChangeDiffReloadPause, Date().timeIntervalSince(started))
@@ -636,10 +641,23 @@ final class AppModel {
             && selectedSession?.status != .running
     }
 
+    /// Drops everything the App holds for a session that was just removed.
+    func forgetRemovedSession(_ sessionID: UUID) {
+        changes.forget(sessionID: sessionID)
+        localHelper.forget(sessionID: sessionID)
+        continuations[sessionID] = nil
+        recentProjectPrompts[sessionID] = nil
+        if lastRunFailure?.sessionID == sessionID { lastRunFailure = nil }
+        if selectedSessionID == sessionID { selectedSessionID = nil }
+    }
+
     func selectedSessionDidChange() {
         clearAPIAuthorization()
+        changes.selectedSessionDidChange()
+        localHelper.selectedSessionDidChange()
         changes.loadChangePlanDraftFromSelectedSession()
         selectedMemoryTurnIDs = []
+        includeMemoryNotes = false
         memoryHandoffTargetSessionID = nil
         refreshSelectedEvents()
         if let service {
@@ -1199,6 +1217,12 @@ final class AppModel {
         }
     }
 
+    /// Whether a check made for this text and session still holds: the session is
+    /// selected and its text was not edited since.
+    func runRequestIsCurrent(_ text: String, sessionID: UUID) -> Bool {
+        selectedSessionID == sessionID && changes.drafts.draft(for: sessionID).runRequest == text
+    }
+
     func runPrompt() {
         guard let service, let session = selectedSession else { errorMessage = "Select a session."; return }
         guard session.policy.accessMode == .readOnly else {
@@ -1225,7 +1249,7 @@ final class AppModel {
             }
             apiRequest = APIUsageRequest(requestedBudgetUSD: budget, explicitlyAuthorized: true, apiKey: apiKey)
         }
-        let promptValue = prompt
+        let promptValue = changes.drafts.draft(for: session.id).runRequest
         recentProjectPrompts[session.id] = promptValue
         let cancellation = CancellationFlag()
         activeRunFlags[session.id] = cancellation
@@ -1256,8 +1280,7 @@ final class AppModel {
                 }
                 outputText = output.text
                 status = "Response finished."
-                prompt = ""
-                isReviewingProviderHandoffPrompt = false
+                changes.drafts.draft(for: session.id).clearRunRequest(ifStill: promptValue)
             } catch {
                 errorMessage = error.localizedDescription
                 noteRunFailure(sessionID: session.id, error: error)
@@ -1289,11 +1312,13 @@ final class AppModel {
                 : "Up to three different sessions can run at once; the current session also cannot run twice."
             return
         }
-        let promptValue = prompt
+        let promptValue = changes.drafts.draft(for: session.id).runRequest
         guard !promptValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             errorMessage = "Enter the change request for the assistant."
             return
         }
+        let localPaths = changes.selectedLocalPaths.sorted()
+        let localNewPaths = changes.localNewFilePaths
         let cancellation = CancellationFlag()
         activeRunFlags[session.id] = cancellation
         activeRunSessionID = session.id
@@ -1309,7 +1334,7 @@ final class AppModel {
                 activeRunSessionID = activeRunFlags.keys.first
                 refresh()
                 refreshSelectedEvents()
-                if session.provider == .local { changes.refreshLocalPreviews() }
+                if session.provider == .local, selectedSessionID == session.id { changes.refreshLocalPreviews() }
                 workNotifier.workFinished(FinishedWork(
                     outcome: .changeRun(succeeded: succeeded),
                     target: .session(session.id),
@@ -1325,13 +1350,13 @@ final class AppModel {
                         request: promptValue,
                         planID: plan.id,
                         reviewedDigest: plan.reviewDigest,
-                        filePaths: changes.selectedLocalPaths.sorted(),
-                        newFilePaths: changes.localNewFilePaths,
+                        filePaths: localPaths,
+                        newFilePaths: localNewPaths,
                         cancellation: cancellation
                     ) { [weak self] message in
                         Task { @MainActor [weak self] in self?.status = message }
                     }
-                    changes.localChangeResult = result
+                    changes[session.id].localChangeResult = result
                     outputText = result.summary
                 } else {
                     let output = try await service.runChanges(
@@ -1348,7 +1373,7 @@ final class AppModel {
                     }
                     outputText = output.text
                 }
-                prompt = ""
+                changes.drafts.draft(for: session.id).clearRunRequest(ifStill: promptValue)
                 status = session.provider == .local ? "The Local model changes are ready; review the full file diff." : "The CLI reported the change run finished; review the full file diff."
                 succeeded = true
             } catch {
@@ -1361,7 +1386,7 @@ final class AppModel {
 
     func fixLocalChanges() {
         guard let service, let session = selectedSession,
-              session.provider == .local, let result = changes.verificationResult,
+              session.provider == .local, let result = changes[session.id].verificationResult,
               !result.succeeded, !result.wasCancelled, result.skippedReason == nil else {
             errorMessage = localized("A failed verification is required before fixing changes with Local.")
             return
@@ -1377,6 +1402,9 @@ final class AppModel {
             return
         }
         let failure = LocalHelperVerificationFailure(result: result, workspacePath: session.workspacePath)
+        let note = changes.localFixNote
+        let localPaths = changes.selectedLocalPaths.sorted()
+        let localNewPaths = changes.localNewFilePaths
         let cancellation = CancellationFlag()
         activeRunFlags[session.id] = cancellation
         activeRunSessionID = session.id
@@ -1392,7 +1420,7 @@ final class AppModel {
                 activeRunSessionID = activeRunFlags.keys.first
                 refresh()
                 refreshSelectedEvents()
-                changes.refreshLocalPreviews()
+                if selectedSessionID == session.id { changes.refreshLocalPreviews() }
                 workNotifier.workFinished(FinishedWork(
                     outcome: .changeRun(succeeded: succeeded),
                     target: .session(session.id),
@@ -1405,14 +1433,14 @@ final class AppModel {
                 let result = try await service.fixLocalChanges(
                     sessionID: session.id,
                     failure: failure,
-                    note: changes.localFixNote,
-                    filePaths: changes.selectedLocalPaths.sorted(),
-                    newFilePaths: changes.localNewFilePaths,
+                    note: note,
+                    filePaths: localPaths,
+                    newFilePaths: localNewPaths,
                     cancellation: cancellation
                 ) { [weak self] message in
                     Task { @MainActor [weak self] in self?.status = message }
                 }
-                changes.localChangeResult = result
+                changes[session.id].localChangeResult = result
                 outputText = result.summary
                 status = "The Local fix is ready; review the full file diff and verify it again."
                 succeeded = true
@@ -1443,7 +1471,7 @@ final class AppModel {
             errorMessage = "Up to three different sessions can run at once; the current session also cannot run twice."
             return
         }
-        let request = changes.changeRequestText
+        let request = changes.drafts.draft(for: session.id).requestText
         guard !request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             errorMessage = "Describe what should change before drafting a plan."
             return
@@ -1453,7 +1481,7 @@ final class AppModel {
         activeRunFlags[session.id] = cancellation
         activeRunSessionID = session.id
         isRunning = true
-        changes.draftingSessionID = session.id
+        changes.draftingSessionIDs.insert(session.id)
         errorMessage = nil
         status = "Drafting a change plan with one read-only request…"
         Task { @MainActor [self] in
@@ -1461,7 +1489,7 @@ final class AppModel {
                 activeRunFlags.removeValue(forKey: session.id)
                 isRunning = !activeRunFlags.isEmpty
                 activeRunSessionID = activeRunFlags.keys.first
-                changes.draftingSessionID = nil
+                changes.draftingSessionIDs.remove(session.id)
                 refresh()
                 refreshSelectedEvents()
             }
@@ -1476,7 +1504,8 @@ final class AppModel {
                     }
                 }
                 guard selectedSessionID == session.id else {
-                    status = "The drafted plan was for a session that is no longer selected, so it was not filled in."
+                    changes.keepDraft(draft, fieldsAtStart: fieldsAtStart, for: session.id)
+                    status = "The drafted plan is ready. Select its session again to see it in the plan form."
                     return
                 }
                 changes.receiveDraft(draft, fieldsAtStart: fieldsAtStart)
@@ -1499,25 +1528,25 @@ final class AppModel {
             return
         }
         guard activeRunFlags.count < 3 else { errorMessage = "Up to three tasks can run at once."; return }
-        let executable = custom ? URL(fileURLWithPath: changes.customVerifierPath) : nil
-        let arguments = custom ? changes.customVerifierArgumentsText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) : []
+        let executable = custom ? URL(fileURLWithPath: changes[session.id].customVerifierPath) : nil
+        let arguments = custom ? changes[session.id].customVerifierArgumentsText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) : []
         let cancellation = CancellationFlag()
         activeRunFlags[session.id] = cancellation
         activeRunSessionID = session.id
         isRunning = true
-        changes.isVerifying = true
-        changes.verificationResult = nil
+        changes.verifyingSessionIDs.insert(session.id)
+        changes[session.id].verificationResult = nil
         Task { @MainActor [self] in
             var passed = false
             var cancelled = false
             defer {
                 activeRunFlags.removeValue(forKey: session.id)
                 isRunning = !activeRunFlags.isEmpty
-                changes.isVerifying = false
+                changes.verifyingSessionIDs.remove(session.id)
                 activeRunSessionID = activeRunFlags.keys.first
                 refresh()
                 refreshSelectedEvents()
-                if session.provider == .local { changes.refreshLocalPreviews() }
+                if session.provider == .local, selectedSessionID == session.id { changes.refreshLocalPreviews() }
                 workNotifier.workFinished(FinishedWork(
                     outcome: .verification(passed: passed),
                     target: .session(session.id),
@@ -1534,7 +1563,7 @@ final class AppModel {
                     customCommandApproved: custom,
                     cancellation: cancellation
                 )
-                changes.verificationResult = result
+                changes[session.id].verificationResult = result
                 passed = result.succeeded
                 cancelled = result.wasCancelled
                 status = result.succeeded
@@ -1630,9 +1659,10 @@ final class AppModel {
             errorMessage = localized("Choose a different provider for the handoff target.")
             return
         }
-        let userDone = continuationDoneSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-        let userNext = continuationNextStep.trimmingCharacters(in: .whitespacesAndNewlines)
-        let userSuggestedPrompt = continuationSuggestedPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let details = self[continuation: source.id]
+        let userDone = details.done.trimmingCharacters(in: .whitespacesAndNewlines)
+        let userNext = details.next.trimmingCharacters(in: .whitespacesAndNewlines)
+        let userSuggestedPrompt = details.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let usedLocalFallback = userDone.isEmpty || userNext.isEmpty || userSuggestedPrompt.isEmpty
         let done = userDone.isEmpty ? Self.localHandoffFallbackDone : userDone
         let next = userNext.isEmpty ? Self.localHandoffFallbackNextStep : userNext
@@ -1681,19 +1711,15 @@ final class AppModel {
             )
             providerHandoffDocument = document
             providerHandoffScopeIdentifier = handoffScopeIdentifier
-            continuationDoneSummary = ""
-            continuationNextStep = ""
-            continuationSuggestedPrompt = ""
+            continuations[source.id] = nil
             status = localized("Quick continuation saved. Switching to the selected provider and account…")
             selectDefaultProvider(targetProvider) { [weak self] result in
                 guard let self else { return }
                 switch result {
                 case .success(let targetSession):
                     if targetSession.policy.accessMode == .readOnly || targetSession.provider == .local {
-                        if self.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            self.prompt = document.suggestedPrompt
-                            self.isReviewingProviderHandoffPrompt = true
-                        }
+                        self.changes.drafts.draft(for: targetSession.id)
+                            .prefillRunRequest(document.suggestedPrompt, isHandoff: true)
                     }
                     self.status = self.localizedFormat(
                         "Quick continuation saved and switched to %@ / %@ at commit %@.",
@@ -2094,17 +2120,15 @@ final class AppModel {
             memoryNotes = memorySnapshot?.notes ?? ""
             providerHandoffDocument = nil
             providerHandoffScopeIdentifier = nil
-            if !prompt.isEmpty, prompt == savedHandoffPrompt {
-                prompt = ""
-                isReviewingProviderHandoffPrompt = false
+            if let savedHandoffPrompt {
+                changes.drafts.draft(for: session.id).clearRunRequest(ifStill: savedHandoffPrompt)
             }
             confirmClearMemory = false
             status = "Shared memory and saved handoff for this project and commit were cleared."
         } catch {
             loadProviderHandoffMarkdown(for: session.id)
-            if providerHandoffDocument == nil, !prompt.isEmpty, prompt == savedHandoffPrompt {
-                prompt = ""
-                isReviewingProviderHandoffPrompt = false
+            if providerHandoffDocument == nil, let savedHandoffPrompt {
+                changes.drafts.draft(for: session.id).clearRunRequest(ifStill: savedHandoffPrompt)
             }
             errorMessage = error.localizedDescription
         }

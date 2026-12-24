@@ -74,16 +74,20 @@ final class LocalHelperModel {
     var switchError: String?
 
     var running: Set<LocalHelperTask> = []
-    var notes: [LocalHelperTask: [String]] = [:]
+    /// What each session's last request of a task reported.
+    private var notes: [UUID: [LocalHelperTask: [String]]] = [:]
     @ObservationIgnored private var cancellations: [LocalHelperTask: CancellationFlag] = [:]
 
-    var pendingPullRequestDraft: PullRequestDraftText?
+    @ObservationIgnored private var pendingPullRequestDraft: (sessionID: UUID, draft: PullRequestDraftText)?
     var confirmReplacingPullRequestText = false
-    var pendingHandoffDraft: LocalHelperHandoffDraft?
+    @ObservationIgnored private var pendingHandoffDraft: (sessionID: UUID, draft: LocalHelperHandoffDraft)?
     var confirmReplacingHandoffText = false
     var failureExplanation: LocalHelperFill.Answer?
     var changeSummary: LocalHelperFill.Answer?
     var confirmReplacingChangeRequest = false
+    /// The explanation the question above is about. Another one may arrive, or
+    /// another session may be selected, before the user answers.
+    @ObservationIgnored private var pendingChangeRequest: LocalHelperFill.Answer?
 
     var setupStatus: OllamaSetupStatus?
     var isCheckingSetup = false
@@ -101,6 +105,25 @@ final class LocalHelperModel {
 
     func cancel(_ task: LocalHelperTask) {
         cancellations[task]?.cancel()
+    }
+
+    func notes(_ task: LocalHelperTask, for sessionID: UUID) -> [String] { notes[sessionID]?[task] ?? [] }
+
+    private func setNotes(_ texts: [String]?, _ task: LocalHelperTask, for sessionID: UUID) {
+        notes[sessionID, default: [:]][task] = texts
+    }
+
+    /// The questions on screen are about the session that was shown.
+    func selectedSessionDidChange() {
+        cancelReplacingChangeRequest()
+        keepHandoffText()
+        keepPullRequestText()
+    }
+
+    func forget(sessionID: UUID) {
+        notes[sessionID] = nil
+        if failureExplanation?.sessionID == sessionID { failureExplanation = nil }
+        if changeSummary?.sessionID == sessionID { changeSummary = nil }
     }
 
     // MARK: Switches
@@ -135,6 +158,7 @@ final class LocalHelperModel {
 
     private func run<Draft: Sendable & Equatable>(
         _ task: LocalHelperTask,
+        sessionID: UUID,
         operation: @escaping @Sendable (BridgeService, CancellationFlag) async throws -> LocalHelperOutcome<Draft>,
         onDraft: @escaping @MainActor (Draft) -> Void
     ) {
@@ -142,17 +166,17 @@ final class LocalHelperModel {
         let cancellation = CancellationFlag()
         cancellations[task] = cancellation
         running.insert(task)
-        notes[task] = nil
+        setNotes(nil, task, for: sessionID)
         Task { @MainActor [weak self] in
             do {
                 let outcome = try await operation(service, cancellation)
                 guard let self else { return }
-                self.notes[task] = LocalHelperFill.notes(for: outcome)
+                self.setNotes(LocalHelperFill.notes(for: outcome), task, for: sessionID)
                 if let draft = outcome.draft { onDraft(draft) }
             } catch AgentBridgeError.processCancelled {
-                self?.notes[task] = ["The local model request was cancelled."]
+                self?.setNotes(["The local model request was cancelled."], task, for: sessionID)
             } catch {
-                self?.notes[task] = [error.localizedDescription]
+                self?.setNotes([error.localizedDescription], task, for: sessionID)
             }
             self?.running.remove(task)
             self?.cancellations[task] = nil
@@ -172,7 +196,7 @@ final class LocalHelperModel {
     func rewritePullRequestText() {
         guard let sessionID = app.changes.pullRequestPreview?.sessionID else { return }
         pendingPullRequestDraft = nil
-        run(.commitText, operation: { service, cancellation in
+        run(.commitText, sessionID: sessionID, operation: { service, cancellation in
             try await service.draftPullRequestTextWithLocalModel(sessionID: sessionID, cancellation: cancellation)
         }, onDraft: { [weak self] draft in
             self?.receivePullRequestDraft(draft, sessionID: sessionID)
@@ -183,16 +207,18 @@ final class LocalHelperModel {
         guard let preview = app.changes.pullRequestPreview, preview.sessionID == sessionID, preview.appliedCommit == nil else { return }
         let proposed = LocalHelperFill.PullRequestFields(commitMessage: preview.commitMessage, title: preview.pullRequestTitle, body: preview.pullRequestBody)
         if LocalHelperFill.pullRequestNeedsConfirmation(current: pullRequestFields, proposed: proposed) {
-            pendingPullRequestDraft = draft
+            pendingPullRequestDraft = (sessionID, draft)
             confirmReplacingPullRequestText = true
         } else {
-            fillPullRequest(with: draft)
+            fillPullRequest(with: draft, sessionID: sessionID)
         }
     }
 
     func confirmReplacingPullRequest() {
         confirmReplacingPullRequestText = false
-        if let draft = pendingPullRequestDraft { fillPullRequest(with: draft) }
+        if let pending = pendingPullRequestDraft, app.changes.pullRequestSessionID == pending.sessionID {
+            fillPullRequest(with: pending.draft, sessionID: pending.sessionID)
+        }
         pendingPullRequestDraft = nil
     }
 
@@ -201,22 +227,22 @@ final class LocalHelperModel {
         pendingPullRequestDraft = nil
     }
 
-    private func fillPullRequest(with draft: PullRequestDraftText) {
+    private func fillPullRequest(with draft: PullRequestDraftText, sessionID: UUID) {
         let fields = LocalHelperFill.fields(for: draft)
         app.changes.pullRequestCommitMessage = fields.commitMessage
         app.changes.pullRequestTitle = fields.title
         app.changes.pullRequestBody = fields.body
-        notes[.commitText, default: []].insert("The fields hold the local model's draft. Read and edit them before you confirm.", at: 0)
+        notes[sessionID, default: [:]][.commitText, default: []].insert("The fields hold the local model's draft. Read and edit them before you confirm.", at: 0)
     }
 
     // MARK: 2. Explain a failed verification
 
     func explainFailure(session: SessionRecord, result: VerificationResult) {
         let failure = LocalHelperVerificationFailure(result: result, workspacePath: session.workspacePath)
-        let diff = app.changes.changeDiff
+        let diff = app.changes.changeDiff(for: session.id)
         let key = LocalHelperFill.failureKey(result)
         failureExplanation = nil
-        run(.explainFailure, operation: { service, cancellation in
+        run(.explainFailure, sessionID: session.id, operation: { service, cancellation in
             try await service.explainVerificationFailureWithLocalModel(sessionID: session.id, failure: failure, diff: diff, cancellation: cancellation)
         }, onDraft: { [weak self] text in
             self?.failureExplanation = LocalHelperFill.Answer(sessionID: session.id, key: key, text: text)
@@ -228,47 +254,58 @@ final class LocalHelperModel {
         return answer.text
     }
 
-    /// Copies the explanation into the "What should change?" field used by Draft
-    /// plan, asking first when the field has text. Nothing is sent.
+    /// Copies the explanation into the "What should change?" field of the session
+    /// it explains, asking first when that field has text. Nothing is sent.
     func useExplanationAsChangeRequest() {
-        if app.changes.changeRequestText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            copyExplanationIntoChangeRequest()
+        guard let answer = failureExplanation, app.sessions.contains(where: { $0.id == answer.sessionID }) else { return }
+        if app.changes.drafts.draft(for: answer.sessionID).requestText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            fillChangeRequest(with: answer)
         } else {
+            pendingChangeRequest = answer
             confirmReplacingChangeRequest = true
         }
     }
 
-    func copyExplanationIntoChangeRequest() {
+    func cancelReplacingChangeRequest() {
         confirmReplacingChangeRequest = false
-        guard let text = failureExplanation?.text else { return }
-        app.changes.changeRequestText = String(text.prefix(BridgeService.maximumChangePlanRequestBytes / 4))
+        pendingChangeRequest = nil
+    }
+
+    /// The user agreed to replace the text of the session they were looking at.
+    func copyExplanationIntoChangeRequest() {
+        let answer = pendingChangeRequest
+        cancelReplacingChangeRequest()
+        guard let answer, app.selectedSessionID == answer.sessionID else { return }
+        fillChangeRequest(with: answer)
+    }
+
+    private func fillChangeRequest(with answer: LocalHelperFill.Answer) {
+        app.changes.drafts.draft(for: answer.sessionID).requestText = String(answer.text.prefix(BridgeService.maximumChangePlanRequestBytes / 4))
         app.status = app.localized("The explanation is in the change request field. Edit it, then choose Draft plan when you are ready.")
     }
 
     // MARK: 3. Handoff summary
 
-    private var handoffFields: LocalHelperFill.HandoffFields {
-        LocalHelperFill.HandoffFields(done: app.continuationDoneSummary, next: app.continuationNextStep, prompt: app.continuationSuggestedPrompt)
-    }
-
     func draftHandoff(session: SessionRecord) {
         pendingHandoffDraft = nil
-        run(.handoffSummary, operation: { service, cancellation in
+        run(.handoffSummary, sessionID: session.id, operation: { service, cancellation in
             try await service.draftHandoffWithLocalModel(sessionID: session.id, cancellation: cancellation)
         }, onDraft: { [weak self] draft in
-            guard let self, self.app.selectedSession?.id == session.id else { return }
-            if LocalHelperFill.handoffNeedsConfirmation(current: self.handoffFields) {
-                self.pendingHandoffDraft = draft
+            guard let self else { return }
+            if !LocalHelperFill.handoffNeedsConfirmation(current: self.app[continuation: session.id]) {
+                self.fillHandoff(with: draft, sessionID: session.id)
+            } else if self.app.selectedSessionID == session.id {
+                self.pendingHandoffDraft = (session.id, draft)
                 self.confirmReplacingHandoffText = true
-            } else {
-                self.fillHandoff(with: draft)
             }
         })
     }
 
     func confirmReplacingHandoff() {
         confirmReplacingHandoffText = false
-        if let draft = pendingHandoffDraft { fillHandoff(with: draft) }
+        if let pending = pendingHandoffDraft, app.selectedSessionID == pending.sessionID {
+            fillHandoff(with: pending.draft, sessionID: pending.sessionID)
+        }
         pendingHandoffDraft = nil
     }
 
@@ -277,19 +314,16 @@ final class LocalHelperModel {
         pendingHandoffDraft = nil
     }
 
-    private func fillHandoff(with draft: LocalHelperHandoffDraft) {
-        let fields = LocalHelperFill.fields(for: draft)
-        app.continuationDoneSummary = fields.done
-        app.continuationNextStep = fields.next
-        app.continuationSuggestedPrompt = fields.prompt
-        notes[.handoffSummary, default: []].insert("The fields hold the local model's draft. Read and edit them before you continue.", at: 0)
+    private func fillHandoff(with draft: LocalHelperHandoffDraft, sessionID: UUID) {
+        app[continuation: sessionID] = LocalHelperFill.fields(for: draft)
+        notes[sessionID, default: [:]][.handoffSummary, default: []].insert("The fields hold the local model's draft. Read and edit them before you continue.", at: 0)
     }
 
     // MARK: 4. Summarize changes
 
     func summarizeChanges(session: SessionRecord, diff: WorkspaceChangeDiff) {
         changeSummary = nil
-        run(.changeSummary, operation: { service, cancellation in
+        run(.changeSummary, sessionID: session.id, operation: { service, cancellation in
             try await service.summarizeChangesWithLocalModel(sessionID: session.id, diff: diff, cancellation: cancellation)
         }, onDraft: { [weak self] text in
             self?.changeSummary = LocalHelperFill.Answer(sessionID: session.id, key: diff.digest, text: text)
@@ -310,16 +344,16 @@ final class LocalHelperModel {
         case .commitText:
             return try await service.localHelperPullRequestPreview(sessionID: session.id)
         case .explainFailure:
-            guard let result = app.changes.verificationResult else { throw AgentBridgeError.invalidInput("There is no failed verification to explain.") }
+            guard let result = app.changes[session.id].verificationResult else { throw AgentBridgeError.invalidInput("There is no failed verification to explain.") }
             return try await service.localHelperFailurePreview(
                 sessionID: session.id,
                 failure: LocalHelperVerificationFailure(result: result, workspacePath: session.workspacePath),
-                diff: app.changes.changeDiff
+                diff: app.changes.changeDiff(for: session.id)
             )
         case .handoffSummary:
             return try await service.localHelperHandoffPreview(sessionID: session.id)
         case .changeSummary:
-            return try await service.localHelperChangeSummaryPreview(sessionID: session.id, diff: app.changes.changeDiff)
+            return try await service.localHelperChangeSummaryPreview(sessionID: session.id, diff: app.changes.changeDiff(for: session.id))
         }
     }
 

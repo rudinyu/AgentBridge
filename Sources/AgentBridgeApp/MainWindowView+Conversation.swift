@@ -181,15 +181,18 @@ extension MainWindowView {
                                     handoffDraftWithLocalModel(source)
                                 }
                                 Text("What is done? (optional)").font(.caption.weight(.semibold))
-                                TextEditor(text: $model.continuationDoneSummary)
+                                TextEditor(text: $model[continuation: session.id].done)
+                                    .id(session.id)
                                     .font(.system(.caption, design: .monospaced))
                                     .frame(minHeight: 42, maxHeight: 72)
                                 Text("What should happen next? (optional)").font(.caption.weight(.semibold))
-                                TextEditor(text: $model.continuationNextStep)
+                                TextEditor(text: $model[continuation: session.id].next)
+                                    .id(session.id)
                                     .font(.system(.caption, design: .monospaced))
                                     .frame(minHeight: 42, maxHeight: 72)
                                 Text("Suggested next prompt (optional; never sent automatically)").font(.caption.weight(.semibold))
-                                TextEditor(text: $model.continuationSuggestedPrompt)
+                                TextEditor(text: $model[continuation: session.id].prompt)
+                                    .id(session.id)
                                     .font(.system(.caption, design: .monospaced))
                                     .frame(minHeight: 64, maxHeight: 120)
                             }
@@ -392,7 +395,8 @@ extension MainWindowView {
     }
 
     func composer(_ session: SessionRecord) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let draft = model.changes.drafts.draft(for: session.id)
+        return VStack(alignment: .leading, spacing: 8) {
             if model.isClaudeAPIRunContext {
                 Label("Claude API calls incur charges; enter a budget and confirm every run.", systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundStyle(.orange)
@@ -409,15 +413,10 @@ extension MainWindowView {
                     .font(.caption2).foregroundStyle(.orange)
             }
             HStack(alignment: .bottom, spacing: 10) {
-                TextEditor(text: Binding(
-                    get: { model.prompt },
-                    set: {
-                        model.prompt = $0
-                        if model.isReviewingProviderHandoffPrompt {
-                            model.isReviewingProviderHandoffPrompt = false
-                        }
-                    }
-                ))
+                TextEditor(text: Bindable(draft).runRequest)
+                    // A new field per session, so an unfinished input-method
+                    // composition cannot land in another session's message.
+                    .id(session.id)
                     .font(.system(.body, design: .rounded))
                     .frame(minHeight: 78, maxHeight: 118)
                     .padding(5)
@@ -431,16 +430,16 @@ extension MainWindowView {
                         if isLoadingContextPreview { ProgressView().controlSize(.small) }
                         else { Label(model.localized("Preview context"), systemImage: "text.magnifyingglass") }
                     }
-                    .disabled(!model.canStartAnotherRun || model.isSwitchingTarget || model.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (session.provider == .local && model.localModelSettingsAreDirty) || isLoadingContextPreview)
+                    .disabled(!model.canStartAnotherRun || model.isSwitchingTarget || !draft.hasRunRequest || (session.provider == .local && model.localModelSettingsAreDirty) || isLoadingContextPreview)
                     Button(model.localized(model.isClaudeAPIRunContext ? "Run Claude API" : (session.provider == .local ? "Send to local model" : "Send"))) {
                         submitProjectPrompt(session)
                     }
                         .buttonStyle(.borderedProminent)
-                        .disabled(!model.canStartAnotherRun || model.isSwitchingTarget || isLoadingContextPreview || model.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (model.settings.usageMode == .api && session.provider != .local && (!model.isClaudeAPIRunContext || model.usage.budgetSnapshot == nil)) || (model.isClaudeAPIRunContext && model.usage.usageControls.disableFutureAPI) || (session.provider == .local && model.localModelSettingsAreDirty))
+                        .disabled(!model.canStartAnotherRun || model.isSwitchingTarget || isLoadingContextPreview || !draft.hasRunRequest || (model.settings.usageMode == .api && session.provider != .local && (!model.isClaudeAPIRunContext || model.usage.budgetSnapshot == nil)) || (model.isClaudeAPIRunContext && model.usage.usageControls.disableFutureAPI) || (session.provider == .local && model.localModelSettingsAreDirty))
                     if model.selectedSessionIsRunning { Button("Cancel") { model.cancelRun() } }
                 }
             }
-            if model.isReviewingProviderHandoffPrompt {
+            if draft.isUnreviewedHandoff {
                 Label("This handoff prompt is untrusted historical context. Review and edit it before sending.", systemImage: "exclamationmark.triangle")
                     .font(.caption2).foregroundStyle(.orange)
             }
@@ -448,6 +447,10 @@ extension MainWindowView {
                 ? "Prompts and responses are stored in shared memory only after a successful turn. Context compression preserves recent turns and the exact current request."
                 : "Prompts and responses enter shared memory only after a successful completion. The key is not saved."))
                 .font(.caption2).foregroundStyle(.secondary)
+            Text("Unsent text is kept on this Mac, separately for each session, until you send it, clear it or remove the session.")
+                .font(.caption2).foregroundStyle(.secondary)
+            ReviewDraftStorageNotice(model: model, draft: draft)
+                .id(session.id)
             if session.provider == .local && model.localModelSettingsAreDirty {
                 Label(model.localized("Save local model settings before sending."), systemImage: "exclamationmark.triangle")
                     .font(.caption2).foregroundStyle(.orange)
@@ -469,13 +472,15 @@ extension MainWindowView {
     }
 
     func loadProjectContextPreview(_ session: SessionRecord, showEvenWhenSafe: Bool) {
-        let currentPrompt = model.prompt
+        let currentPrompt = model.changes.drafts.draft(for: session.id).runRequest
         guard !currentPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         isLoadingContextPreview = true
         Task { @MainActor in
             defer { isLoadingContextPreview = false }
             do {
                 let preview = try await model.previewProjectContext(sessionID: session.id, currentPrompt: currentPrompt)
+                // The user may have switched sessions or edited the text meanwhile.
+                guard model.runRequestIsCurrent(currentPrompt, sessionID: session.id) else { return }
                 contextPreview = preview
                 contextPreviewSettings = session.provider == .local ? model.settings.localModel : nil
                 if showEvenWhenSafe || preview.requiresReview { isShowingContextPreview = true }
@@ -486,17 +491,19 @@ extension MainWindowView {
     }
 
     func submitProjectPrompt(_ session: SessionRecord) {
-        guard !model.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard model.changes.drafts.draft(for: session.id).hasRunRequest else { return }
         guard session.provider != .local || !model.localModelSettingsAreDirty else {
             model.errorMessage = model.localized("Save local model settings before sending.")
             return
         }
-        let currentPrompt = model.prompt
+        let currentPrompt = model.changes.drafts.draft(for: session.id).runRequest
         isLoadingContextPreview = true
         Task { @MainActor in
             defer { isLoadingContextPreview = false }
             do {
                 let preview = try await model.previewProjectContext(sessionID: session.id, currentPrompt: currentPrompt)
+                // The user may have switched sessions or edited the text meanwhile.
+                guard model.runRequestIsCurrent(currentPrompt, sessionID: session.id) else { return }
                 if preview.requiresReview {
                     contextPreview = preview
                     contextPreviewSettings = session.provider == .local ? model.settings.localModel : nil
@@ -537,7 +544,8 @@ extension MainWindowView {
                 .font(.caption2).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             LocalHelperPreviewDisclosure(model: model, task: .handoffSummary, session: source)
-            LocalHelperNotes(model: model, task: .handoffSummary)
+                .id(source.id)
+            LocalHelperNotes(model: model, task: .handoffSummary, sessionID: source.id)
         }
         .alert(
             model.localized("Replace the handoff details with the local model's draft?"),

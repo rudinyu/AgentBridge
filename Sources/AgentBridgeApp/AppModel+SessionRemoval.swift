@@ -59,12 +59,10 @@ extension AppModel {
             guard let self else { return }
             defer { self.isRemovingSession = false }
             do {
-                try await service.removeSession(sessionID: preview.sessionID, reviewed: preview)
-                if self.selectedSessionID == preview.sessionID {
-                    self.selectedSessionID = nil
-                    self.changes.changeDiff = nil
-                }
+                let outcome = try await service.removeSession(sessionID: preview.sessionID, reviewed: preview)
+                self.forgetRemovedSession(preview.sessionID)
                 self.refresh()
+                if let warning = outcome.warning { self.errorMessage = warning }
                 self.status = "Removed the session and deleted its isolated workspace."
             } catch {
                 self.errorMessage = error.localizedDescription

@@ -32,6 +32,14 @@ extension XCTestCase {
         return model
     }
 
+    /// Selects a session as the window does, which reports the change itself.
+    @MainActor
+    func selectSession(_ id: UUID, in model: AppModel) {
+        let changes = model.selectedSessionID != id
+        model.openProjectSession(id)
+        if changes { model.selectedSessionDidChange() }
+    }
+
     /// Runs the main run loop until a `DispatchQueue.main.async` block and a
     /// `Task { @MainActor }` queued here have both run, for `rounds` rounds.
     ///

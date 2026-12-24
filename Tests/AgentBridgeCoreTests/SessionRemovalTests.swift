@@ -9,7 +9,9 @@ final class SessionRemovalTests: XCTestCase {
         XCTAssertTrue(preview.workspaceExists)
         XCTAssertFalse(preview.mayLoseWork, "\(preview)")
 
-        try await fixture.service.removeSession(sessionID: fixture.session.id, reviewed: preview)
+        let outcome = try await fixture.service.removeSession(sessionID: fixture.session.id, reviewed: preview)
+
+        XCTAssertEqual(outcome, .removed)
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.session.workspacePath))
         XCTAssertFalse(try fixture.service.sessions().contains { $0.id == fixture.session.id })
@@ -237,7 +239,8 @@ final class SessionRemovalTests: XCTestCase {
         let preview = try await fixture.service.sessionRemovalPreview(sessionID: fixture.session.id)
         XCTAssertFalse(preview.workspaceExists)
         XCTAssertFalse(preview.mayLoseWork)
-        try await fixture.service.removeSession(sessionID: fixture.session.id, reviewed: preview)
+        let outcome = try await fixture.service.removeSession(sessionID: fixture.session.id, reviewed: preview)
+        XCTAssertEqual(outcome, .removed)
         XCTAssertNil(try fixture.store.session(id: fixture.session.id))
     }
 

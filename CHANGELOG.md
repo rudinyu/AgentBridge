@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Comments on diff lines.** In **Changes**, select text over one or more lines of a file's diff, or click a line number and Shift-click another, and choose **Comment on selected lines**. Comments are listed under that file's diff; choosing a line reference shows its lines again. **Add N comments to change request** puts them, with the lines they quote, into **What should change?** for the next **Draft plan**. It sends nothing and approves nothing, and adding again replaces the block added before. Comments on lines that have since changed are marked outdated and not added; if the request still has them from before, the same button updates or removes them and keeps your own words.
+- The diff shows old and new line numbers and tints added and removed lines. Text can still be selected across lines and copied without the numbers, and **Copy diff** copies the whole file's diff.
+- Unsent text is kept across restarts: the message of a project conversation, **Run request**, **What should change?**, the comments and an unfinished comment stay on this Mac, in a private file per session under Application Support, until you send or clear them or remove the session. They are not written to the workspace data folder, audit events or shared memory. If two windows change them, neither overwrites the other; you choose which version to keep.
+
+### Fixed
+
+- **What should change?** was one field shared by every session, so text written for one project could be sent to another project's provider. Each session now has its own, and **Use as change request** fills the field of the session whose failure it explains.
+- The message of a project conversation and **Run request** were also one text shared by every project session, so text written for one could be sent to another provider or repository, and a run that finished cleared what you had typed in another session. Each session now has its own; a finished run clears only the text it sent, and keeps it if you edited it meanwhile. A quick-continue or **New Session Like This…** prompt fills only the session it is for.
+- Switching sessions no longer shows the previous session's diff while the new one loads. The panel says that the changes are loading, or could not be loaded, instead of **No changes in the isolated workspace**.
+- In **Changes**, the verification result, the custom verifier and its arguments, the local model's change summary, the branch name and the confirmation of files not fully shown were shared by every session. After switching, one session's failure output could be explained in, or sent to the local model for a fix of, another session, and its approved verifier was ready to run there. Each session now has its own, and a result that finishes while another session is selected is there when you return. The same goes for a drafted plan, which was discarded, and for the optional details of **Quick continue in another provider**.
+- The **Commit, Push and Open Pull Request** sheet belongs to the session it was opened for. A slow preview no longer fills another session's sheet or replaces a newer choice of remote, and the sheet closes when another session is selected. Steps already confirmed go on and report to their own session.
+- Exporting, restoring, summarizing, accepting and applying use only the diff of the session shown.
+- When a session was removed but its unsent text could not be deleted, the App kept showing it as selected and counted it as not removed. It is now cleaned up and counted, and the message still says that the text is left. `agentbridge session remove` also says that the session was removed before it reports this.
+- **What should change?** no longer waits for typing with all its text selected when the window opens, so a stray key cannot replace it.
+
 ## 0.22.0 — 2026-12-23
 
 ### Added

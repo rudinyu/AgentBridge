@@ -96,7 +96,8 @@ final class SessionCopyFlowTests: XCTestCase {
         )
         model.refresh()
         model.recentProjectPrompts[original.id] = "Explain the build."
-        model.prompt = "An unrelated draft."
+        let drafts = model.changes.drafts
+        drafts.draft(for: original.id).runRequest = "An unrelated draft."
 
         model.reviewNewSessionLike(original.id)
         var draft = try XCTUnwrap(model.sessionCopyDraft)
@@ -113,18 +114,20 @@ final class SessionCopyFlowTests: XCTestCase {
         XCTAssertNotEqual(created.id, original.id)
         XCTAssertEqual(created.modelChoice, ProviderModelChoice(model: "gpt-test-2", reasoningEffort: "low"))
         XCTAssertEqual(created.snapshotCommit, original.snapshotCommit)
-        XCTAssertEqual(model.prompt, "Explain the build.")
+        XCTAssertEqual(drafts.draft(for: created.id).runRequest, "Explain the build.")
+        XCTAssertFalse(drafts.draft(for: created.id).isUnreviewedHandoff)
+        XCTAssertEqual(drafts.draft(for: original.id).runRequest, "An unrelated draft.")
         // Nothing was sent: no run started and nothing reached the audit log as a prompt.
         XCTAssertFalse(model.isRunning)
         XCTAssertFalse(try service.events(sessionID: created.id).contains { $0.message.contains("Explain the build.") })
 
         // Without a remembered prompt the composer is left empty.
-        model.prompt = "Another draft."
         model.reviewNewSessionLike(created.id)
         opened = nil
         model.createSessionFromCopyDraft { opened = $0 }
         try await waitUntil { opened != nil && !model.isCreatingSessionCopy }
-        XCTAssertEqual(model.prompt, "")
+        XCTAssertEqual(drafts.draft(for: try XCTUnwrap(opened)).runRequest, "")
+        XCTAssertEqual(drafts.draft(for: created.id).runRequest, "Explain the build.")
     }
 
     // MARK: - Helpers
