@@ -24,6 +24,9 @@
 - One failed read no longer stops the rest of a refresh: the selected session still updates when, for example, the accounts or the task list cannot be read.
 - An audit file that is there but cannot be read counted as empty, so its runs were missing from the timeline and from the usage limits. It is now an error that names the file, and a run is refused only when the account has a run or token limit that needs the file. Local model runs always have one.
 - The verification result in the status line names the repository and commit it is about, as another session may be selected by then.
+- When the usage limits of a newly selected account could not be read, the previous account's stayed in the form, and saving, the notification switch or an automatic alert could write them to the new account. Limits now belong to the account they were read for: until they load, none are shown, the fields are off, the panel says why and nothing is saved. Setup follows the same rule.
+- A usage alert or the notification switch no longer saves limits that were typed but not saved, and alerts are checked against the saved limits.
+- When a Claude account's API budget cannot be read, the App says so, instead of showing another account's budget, costs and unsettled calls or saying that no limit is set.
 - **What should change?** no longer waits for typing with all its text selected when the window opens, so a stray key cannot replace it.
 
 ## 0.22.0 — 2026-12-23

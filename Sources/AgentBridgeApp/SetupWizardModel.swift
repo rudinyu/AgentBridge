@@ -1,7 +1,6 @@
 import AppKit
 import AgentBridgeCore
 import Observation
-import UserNotifications
 
 /// State and actions for the first-use setup wizard. Settings, account
 /// profiles, sign-in status and the terminal stay on `AppModel`, which the
@@ -25,7 +24,16 @@ final class SetupWizardModel {
         }
     }
     var cliStatus = ""
-    var usageControls = UsageControlSettings()
+    private var loadedUsageControls: (accountID: UUID, controls: UsageControlSettings)?
+    /// Whether the caps shown are the selected account's. Otherwise none are
+    /// shown, and nothing can be saved.
+    var usageControlsAreLoaded: Bool {
+        loadedUsageControls != nil && loadedUsageControls?.accountID == selectedProfile?.id
+    }
+    var usageControls: UsageControlSettings {
+        get { usageControlsAreLoaded ? loadedUsageControls?.controls ?? UsageControlSettings() : UsageControlSettings() }
+        set { if usageControlsAreLoaded { loadedUsageControls?.controls = newValue } }
+    }
     var usageStatus = ""
     var status = ""
     var errorMessage: String?
@@ -283,7 +291,7 @@ final class SetupWizardModel {
                 app.clearAPIAuthorization()
             }
             app.terminal.providerUsageReport = nil
-            app.usage.loadedUsageControlsScopeKey = nil
+            app.usage.discardUsageControls()
             app.refresh(forceUsageStatistics: true)
             if let anchor = app.selectedSession { app.selectOrCreateSession(for: provider, anchoredTo: anchor) }
             status = provider == .local
@@ -310,7 +318,7 @@ final class SetupWizardModel {
             try service.selectAccountProfile(id: profileID, provider: provider)
             app.selectedProfileIDs[provider] = profileID
             app.accountProfiles[provider] = try service.accountProfiles(provider: provider)
-            app.usage.loadedUsageControlsScopeKey = nil
+            app.usage.discardUsageControls()
             app.terminal.providerUsageReport = nil
             app.authStatus.removeValue(forKey: profileID)
             status = provider == .local
@@ -341,7 +349,7 @@ final class SetupWizardModel {
             try service.selectAccountProfile(id: profile.id, provider: provider)
             app.selectedProfileIDs[provider] = profile.id
             app.accountProfiles[provider] = try service.accountProfiles(provider: provider)
-            app.usage.loadedUsageControlsScopeKey = nil
+            app.usage.discardUsageControls()
             app.authStatus.removeValue(forKey: profile.id)
             profileName = ""
             status = provider == .local
@@ -416,15 +424,20 @@ final class SetupWizardModel {
         app.terminal.openProfileLoginTerminal(for: profile)
     }
 
+    /// Tries again after a failed load, on each refresh while the caps are shown.
+    func loadUsageControlsIfNeeded() {
+        if isPresented, currentStep == .usage, provider != .local, !usageControlsAreLoaded { loadUsageControls() }
+    }
+
     func loadUsageControls() {
-        usageControls = UsageControlSettings()
+        loadedUsageControls = nil
         if provider == .local {
             usageStatus = app.localized("Local models do not use subscription quota or API billing controls.")
             return
         }
         guard let service = app.service, let profile = selectedProfile else { return }
         do {
-            usageControls = try service.usageControlSettings(provider: profile.provider, profileID: profile.id)
+            loadedUsageControls = (profile.id, try service.usageControlSettings(provider: profile.provider, profileID: profile.id))
             usageStatus = ""
         } catch {
             usageStatus = error.localizedDescription
@@ -440,33 +453,43 @@ final class SetupWizardModel {
             usageStatus = app.localized("Local models do not use subscription quota or API billing controls.")
             return
         }
-        guard let service = app.service, let profile = selectedProfile else {
+        guard app.service != nil, let profile = selectedProfile else {
             usageStatus = app.localized("Choose a workspace folder before saving usage settings.")
             return
         }
+        guard usageControlsAreLoaded else {
+            usageStatus = app.localized(UsageModel.controlsNotLoadedMessage)
+            return
+        }
         do {
-            try service.saveUsageControlSettings(usageControls, provider: profile.provider, profileID: profile.id)
-            usageStatus = app.localized("Local usage settings saved.")
-            if app.settings.defaultProvider == profile.provider,
-               app.selectedProfileIDs[profile.provider] == profile.id {
-                app.usage.usageControls = usageControls
-                app.usage.loadedUsageControlsScopeKey = "\(profile.provider.rawValue):\(profile.id.uuidString.lowercased())"
+            // Only what this step edits; the rest may have changed since it was loaded.
+            let edited = usageControls
+            try app.usage.updateStoredUsageControls(for: profile) { stored in
+                stored.subscriptionFiveHourRunLimit = edited.subscriptionFiveHourRunLimit
+                stored.subscriptionDailyRunLimit = edited.subscriptionDailyRunLimit
+                stored.subscriptionWeeklyRunLimit = edited.subscriptionWeeklyRunLimit
+                stored.subscriptionSessionRunLimit = edited.subscriptionSessionRunLimit
             }
+            usageStatus = app.localized("Local usage settings saved.")
         } catch {
             usageStatus = error.localizedDescription
         }
     }
 
     func setNotificationsEnabled(_ enabled: Bool) {
-        guard let service = app.service, let profile = selectedProfile else { return }
-        if !enabled {
-            persistNotificationPreference(false, service: service, profile: profile)
+        guard let profile = selectedProfile else { return }
+        guard usageControlsAreLoaded else {
+            usageStatus = app.localized(UsageModel.controlsNotLoadedMessage)
             return
         }
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { [weak self] granted, error in
+        if !enabled {
+            persistNotificationPreference(false, profile: profile)
+            return
+        }
+        app.usage.requestNotificationPermission { [weak self] granted, error in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.persistNotificationPreference(granted, service: service, profile: profile)
+                self.persistNotificationPreference(granted, profile: profile)
                 if self.provider == profile.provider,
                    self.selectedProfile?.id == profile.id,
                    let error {
@@ -480,21 +503,14 @@ final class SetupWizardModel {
         }
     }
 
-    private func persistNotificationPreference(_ enabled: Bool, service: BridgeService, profile: AccountProfile) {
+    private func persistNotificationPreference(_ enabled: Bool, profile: AccountProfile) {
         do {
-            var updated = try service.usageControlSettings(provider: profile.provider, profileID: profile.id)
-            updated.macOSNotificationsEnabled = enabled
-            try service.saveUsageControlSettings(updated, provider: profile.provider, profileID: profile.id)
+            try app.usage.updateStoredUsageControls(for: profile) { $0.macOSNotificationsEnabled = enabled }
             if provider == profile.provider, selectedProfile?.id == profile.id {
                 usageControls.macOSNotificationsEnabled = enabled
                 usageStatus = enabled
                     ? app.localized("macOS usage notifications are enabled.")
                     : app.localized("macOS notifications are off; in-app reminders remain available.")
-            }
-            if app.settings.defaultProvider == profile.provider,
-               app.selectedProfileIDs[profile.provider] == profile.id {
-                app.usage.usageControls = updated
-                app.usage.loadedUsageControlsScopeKey = "\(profile.provider.rawValue):\(profile.id.uuidString.lowercased())"
             }
         } catch {
             if provider == profile.provider, selectedProfile?.id == profile.id {
