@@ -72,7 +72,7 @@ final class DiscussionModel {
 
     /// Applies a read of the discussion list, made here or off the main thread.
     func applyDiscussions(_ result: Result<[DiscussionRecord], Error>) {
-        do {
+        app.reading(.discussions) {
             discussions = try result.get()
             let remainingIDs = Set(discussions.map(\.id))
             if discussionDrafts.keys.contains(where: { !remainingIDs.contains($0) }) {
@@ -82,8 +82,6 @@ final class DiscussionModel {
                !discussions.contains(where: { $0.id == selectedDiscussionID }) {
                 self.selectedDiscussionID = nil
             }
-        } catch {
-            app.errorMessage = error.localizedDescription
         }
     }
 

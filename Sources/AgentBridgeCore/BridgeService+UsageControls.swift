@@ -254,6 +254,10 @@ extension BridgeService {
         requestedAPIUSD: Double? = nil,
         now: Date = Date()
     ) throws {
+        // The gate reads the statistics, which check this too, only when a limit needs them.
+        guard try accountProfile(id: profile.id).provider == profile.provider else {
+            throw AccountProfileError.providerMismatch(profile.id, profile.provider)
+        }
         try runGate.authorizeManagedRun(
             runID: runID,
             profile: profile,

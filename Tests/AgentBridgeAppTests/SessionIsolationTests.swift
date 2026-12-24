@@ -115,6 +115,8 @@ final class SessionIsolationTests: XCTestCase {
         try await waitUntil { !model.isRunning }
         XCTAssertFalse(model.changes.isVerifying)
         XCTAssertNil(model.changes[b.id].verificationResult)
+        let name = URL(fileURLWithPath: a.sourceRepositoryPath).lastPathComponent, commit = a.snapshotCommit.prefix(12)
+        XCTAssertEqual(model.status, "\(name) at commit \(commit): verification did not pass or did not finish; check the CLI output and the activity log.")
 
         // A's failure cannot be fixed, explained or previewed as B's.
         model.errorMessage = nil
@@ -132,6 +134,29 @@ final class SessionIsolationTests: XCTestCase {
         let result = try XCTUnwrap(model.changes[a.id].verificationResult)
         XCTAssertTrue(result.standardOutput.contains("failure of A only"), result.standardOutput + result.standardError)
         XCTAssertEqual(model.changes[a.id].customVerifierPath, fixture.script.path)
+    }
+
+    func testTheVerificationStatusNamesItsSessionInBothLanguages() async throws {
+        let savedLanguage = UserDefaults.standard.object(forKey: AppLanguage.preferenceKey)
+        addTeardownBlock { UserDefaults.standard.set(savedLanguage, forKey: AppLanguage.preferenceKey) }
+        let fixture = try await makeFixture(provider: .local)
+        let model = fixture.model, a = fixture.a
+        let name = URL(fileURLWithPath: a.sourceRepositoryPath).lastPathComponent, commit = a.snapshotCommit.prefix(12)
+        let expected: [(AppLanguage, String, String)] = [
+            (.english, "/usr/bin/true", "\(name) at commit \(commit): the verification CLI reported success; exit code 0, took "),
+            (.traditionalChinese, "/usr/bin/true", "\(name)（提交版本 \(commit)）：驗證 CLI 回報成功；退出代碼 0，耗時 "),
+            (.english, "/usr/bin/false", "\(name) at commit \(commit): verification did not pass or did not finish; "),
+            (.traditionalChinese, "/usr/bin/false", "\(name)（提交版本 \(commit)）：驗證未通過或未完成；")
+        ]
+        for (language, verifier, prefix) in expected {
+            model.appLanguage = language
+            try await show(a, in: fixture)
+            model.changes[a.id].customVerifierPath = verifier
+            model.changes[a.id].customVerifierArgumentsText = "one"
+            model.runVerification(custom: true)
+            try await waitUntil { !model.isRunning && model.changeDiffLoadsInFlight.isEmpty }
+            XCTAssertTrue(model.localized(model.status).hasPrefix(prefix), "\(model.localized(model.status)) \(model.errorMessage ?? "")")
+        }
     }
 
     func testTheFixPreviewNeverUsesAnotherSessionsFailure() async throws {

@@ -157,6 +157,83 @@ final class UsageStatisticsTests: XCTestCase {
         XCTAssertFalse(try store.events(sessionID: session.id).contains(where: { $0.kind == "usage.subscription.reserved" }))
     }
 
+    func testAnUnreadableAuditFileBlocksTheRunInsteadOfCountingAsNoUse() async throws {
+        let root = try temporaryDirectory()
+        let store = try AuditStore(rootURL: root.appendingPathComponent("AgentBridge", isDirectory: true))
+        let service = try BridgeService(store: store, baseEnvironment: ["HOME": root.path, "PATH": "/usr/bin:/bin", "USER": "tester"])
+        let profileID = AccountProfile.defaultID(for: .codex)
+        var controls = try service.usageControlSettings(provider: .codex, profileID: profileID)
+        controls.subscriptionFiveHourRunLimit = 1
+        try service.saveUsageControlSettings(controls, provider: .codex, profileID: profileID)
+        let source = root.appendingPathComponent("source", isDirectory: true)
+        try makeGitRepository(at: source)
+        // The run that reaches the limit is in another session of the account.
+        let used = try await service.createSession(sourcePath: source.path, provider: .codex)
+        let session = try await service.createSession(sourcePath: source.path, provider: .codex)
+        try store.appendEvent(AuditEvent(sessionID: used.id, kind: "run.started", message: "existing local start"))
+        let file = store.rootURL.appendingPathComponent("events/\(used.id.uuidString.lowercased()).jsonl")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        do {
+            _ = try await service.runReadOnly(sessionID: session.id, prompt: "must be blocked")
+            XCTFail("Expected the unreadable audit file to block this request.")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains(file.lastPathComponent), error.localizedDescription)
+        }
+        XCTAssertFalse(try store.events(sessionID: session.id).contains(where: { $0.kind == "usage.subscription.reserved" }))
+    }
+
+    func testAnUnreadableAuditFileBlocksOnlyAccountsWithALimitThatNeedsIt() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try AuditStore(rootURL: root.appendingPathComponent("AgentBridge", isDirectory: true))
+        let service = try BridgeService(store: store, baseEnvironment: ["HOME": root.path, "PATH": "/usr/bin:/bin", "USER": "tester"])
+        let profile = try service.createAccountProfile(name: "Claude", provider: .claude)
+        func makeSession() throws -> SessionRecord {
+            let session = SessionRecord(
+                provider: .claude,
+                sourceRepositoryPath: "/tmp/unreadable-repository",
+                workspacePath: "/tmp/unreadable-workspace",
+                snapshotCommit: String(repeating: "d", count: 40),
+                sourceWasDirty: false,
+                accountProfileID: profile.id
+            )
+            try store.saveSession(session)
+            return session
+        }
+        let unreadable = try makeSession()
+        try store.appendEvent(AuditEvent(sessionID: unreadable.id, kind: "run.started", message: "earlier"))
+        let file = store.rootURL.appendingPathComponent("events/\(unreadable.id.uuidString.lowercased()).jsonl")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+
+        func reservations(_ usageMode: UsageMode, _ setLimit: (inout UsageControlSettings) -> Void) throws -> Int {
+            // The monthly USD limit an API account needs is checked against the ledger.
+            var controls = UsageControlSettings(apiMonthlyLimitUSD: 25)
+            setLimit(&controls)
+            try service.saveUsageControlSettings(controls, provider: .claude, profileID: profile.id)
+            let session = try makeSession()
+            var failure: Error?
+            do {
+                try service.authorizeManagedRun(session: session, profile: profile, usageMode: usageMode, requestedAPIUSD: usageMode == .api ? 0.01 : nil)
+            } catch { failure = error }
+            let count = try store.events(sessionID: session.id).filter { $0.kind == "usage.\(usageMode.rawValue).reserved" }.count
+            if let failure { XCTAssertTrue(failure.localizedDescription.contains(file.lastPathComponent), failure.localizedDescription) }
+            XCTAssertEqual(failure == nil, count == 1)
+            return count
+        }
+        let tokenLimits: [WritableKeyPath<UsageControlSettings, Int?>] = [\.fiveHourTokenLimit, \.dailyTokenLimit, \.weeklyTokenLimit, \.sessionTokenLimit]
+        let subscriptionLimits: [WritableKeyPath<UsageControlSettings, Int?>] = [
+            \.subscriptionFiveHourRunLimit, \.subscriptionDailyRunLimit, \.subscriptionWeeklyRunLimit, \.subscriptionSessionRunLimit
+        ]
+        let apiLimits: [WritableKeyPath<UsageControlSettings, Int?>] = [\.apiDailyRunLimit, \.apiSessionRunLimit]
+        for (mode, own, other) in [(UsageMode.subscription, subscriptionLimits, apiLimits), (.api, apiLimits, subscriptionLimits)] {
+            XCTAssertEqual(try reservations(mode) { _ in }, 1, "\(mode) without limits")
+            for limit in other { XCTAssertEqual(try reservations(mode) { $0[keyPath: limit] = 1_000 }, 1, "\(mode) \(limit)") }
+            for limit in own + tokenLimits { XCTAssertEqual(try reservations(mode) { $0[keyPath: limit] = 1_000 }, 0, "\(mode) \(limit)") }
+        }
+    }
+
     func testConcurrentAPIRunLimitPreflightSerializesDurableAttemptMarkers() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

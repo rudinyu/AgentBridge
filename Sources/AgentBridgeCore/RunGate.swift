@@ -19,45 +19,27 @@ struct RunGate {
     ) throws {
         try usageControlStore.withRunAuthorization(provider: profile.provider, accountProfileID: profile.id) { controls in
             do {
-                let statistics = try loadStatistics(profile.provider, profile.id, runID, now)
+                // Reading the statistics fails if any audit file of the account
+                // cannot be read, so an account without such a limit skips it.
+                let limits = activityLimits(for: usageMode, controls: controls)
+                let statistics = limits.isEmpty ? nil : try loadStatistics(profile.provider, profile.id, runID, now)
                 if usageMode == .api {
                     guard profile.provider == .claude else { throw AgentBridgeError.unsupportedAPIUsage }
                     guard !controls.disableFutureAPI else { throw UsageControlError.apiDisabled(profile.id) }
-                    let limits = try apiSpendLimits(for: profile.id, controls: controls)
+                    let spendLimits = try apiSpendLimits(for: profile.id, controls: controls)
                     let ledger = try ledger(profile.id)
-                    let budget = try ledger.budgetSnapshot(monthlyLimitUSD: limits.monthlyUSD, now: now)
+                    let budget = try ledger.budgetSnapshot(monthlyLimitUSD: spendLimits.monthlyUSD, now: now)
                     guard budget.reservedUSD == 0 else { throw APICostLedgerError.unresolvedCall }
                     guard budget.usedUSD < budget.monthlyLimitUSD else {
                         throw UsageControlError.apiMonthlyLimitReached
                     }
                     if let requestedAPIUSD {
-                        try ledger.checkReservation(sessionID: runID, requestedUSD: requestedAPIUSD, limits: limits, now: now)
+                        try ledger.checkReservation(sessionID: runID, requestedUSD: requestedAPIUSD, limits: spendLimits, now: now)
                     }
-                    try enforceRunLimit(used: statistics.apiDailyRuns, limit: controls.apiDailyRunLimit, window: .rolling24Hours)
-                    try enforceRunLimit(used: statistics.apiSessionRuns, limit: controls.apiSessionRunLimit, window: .currentSession)
-                } else {
-                    try enforceRunLimit(
-                        used: statistics.subscriptionFiveHourRuns,
-                        limit: controls.subscriptionFiveHourRunLimit,
-                        window: .fiveHours
-                    )
-                    try enforceRunLimit(
-                        used: statistics.subscriptionDailyRuns,
-                        limit: controls.subscriptionDailyRunLimit,
-                        window: .rolling24Hours
-                    )
-                    try enforceRunLimit(
-                        used: statistics.subscriptionSevenDayRuns,
-                        limit: controls.subscriptionWeeklyRunLimit,
-                        window: .rollingSevenDays
-                    )
-                    try enforceRunLimit(
-                        used: statistics.subscriptionSessionRuns,
-                        limit: controls.subscriptionSessionRunLimit,
-                        window: .currentSession
-                    )
                 }
-                try enforceTokenLimits(statistics, controls: controls)
+                if let statistics {
+                    for limit in limits { try enforce(limit, statistics) }
+                }
                 if usageMode == .subscription {
                     try store.appendEvent(AuditEvent(
                         sessionID: runID,
@@ -180,16 +162,58 @@ struct RunGate {
         }
     }
 
-    /// Tokens count in every usage mode, so one set of limits covers both.
-    private func enforceTokenLimits(_ statistics: UsageStatisticsSnapshot, controls: UsageControlSettings) throws {
-        for (used, limit, window) in [
-            (statistics.fiveHourTokens, controls.fiveHourTokenLimit, UsageLimitWindow.fiveHours),
-            (statistics.dailyTokens, controls.dailyTokenLimit, .rolling24Hours),
-            (statistics.sevenDayTokens, controls.weeklyTokenLimit, .rollingSevenDays),
-            (statistics.sessionTokens, controls.sessionTokenLimit, .currentSession)
-        ] {
-            guard let limit, used.totalTokens >= limit else { continue }
-            throw UsageControlError.tokenLimitReached(window: window, used: used.totalTokens, limit: limit)
+    /// A limit on runs or tokens, and the statistic it is compared with.
+    private struct ActivityLimit {
+        enum Unit { case runs, tokens }
+        let unit: Unit
+        let used: KeyPath<UsageStatisticsSnapshot, Int>
+        let limit: Int
+        let window: UsageLimitWindow
+
+        /// Nil when the user set no limit.
+        init?(_ unit: Unit, _ used: KeyPath<UsageStatisticsSnapshot, Int>, _ limit: Int?, _ window: UsageLimitWindow) {
+            guard let limit else { return nil }
+            self.unit = unit
+            self.used = used
+            self.limit = limit
+            self.window = window
+        }
+    }
+
+    /// The limits set for a provider run in this mode, in the order they are
+    /// checked. All that need the statistics belong here, as the statistics are
+    /// read only when there is one.
+    private func activityLimits(for usageMode: UsageMode, controls: UsageControlSettings) -> [ActivityLimit] {
+        let runs: [ActivityLimit?] = switch usageMode {
+        case .subscription: [
+            ActivityLimit(.runs, \.subscriptionFiveHourRuns, controls.subscriptionFiveHourRunLimit, .fiveHours),
+            ActivityLimit(.runs, \.subscriptionDailyRuns, controls.subscriptionDailyRunLimit, .rolling24Hours),
+            ActivityLimit(.runs, \.subscriptionSevenDayRuns, controls.subscriptionWeeklyRunLimit, .rollingSevenDays),
+            ActivityLimit(.runs, \.subscriptionSessionRuns, controls.subscriptionSessionRunLimit, .currentSession)
+        ]
+        case .api: [
+            ActivityLimit(.runs, \.apiDailyRuns, controls.apiDailyRunLimit, .rolling24Hours),
+            ActivityLimit(.runs, \.apiSessionRuns, controls.apiSessionRunLimit, .currentSession)
+        ]
+        }
+        // Tokens count in every usage mode, so one set of limits covers both.
+        let tokens: [ActivityLimit?] = [
+            ActivityLimit(.tokens, \.fiveHourTokens.totalTokens, controls.fiveHourTokenLimit, .fiveHours),
+            ActivityLimit(.tokens, \.dailyTokens.totalTokens, controls.dailyTokenLimit, .rolling24Hours),
+            ActivityLimit(.tokens, \.sevenDayTokens.totalTokens, controls.weeklyTokenLimit, .rollingSevenDays),
+            ActivityLimit(.tokens, \.sessionTokens.totalTokens, controls.sessionTokenLimit, .currentSession)
+        ]
+        return (runs + tokens).compactMap { $0 }
+    }
+
+    private func enforce(_ limit: ActivityLimit, _ statistics: UsageStatisticsSnapshot) throws {
+        let used = statistics[keyPath: limit.used]
+        switch limit.unit {
+        case .runs:
+            try enforceRunLimit(used: used, limit: limit.limit, window: limit.window)
+        case .tokens:
+            guard used >= limit.limit else { return }
+            throw UsageControlError.tokenLimitReached(window: limit.window, used: used, limit: limit.limit)
         }
     }
 
