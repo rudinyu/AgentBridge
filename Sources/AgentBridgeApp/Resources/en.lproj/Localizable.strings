@@ -1267,6 +1267,7 @@
 "The account sign-in directory is missing or is not a secure private directory." = "The account sign-in directory is missing or is not a secure private directory.";
 "The actual API charge must be a finite amount greater than or equal to zero." = "The actual API charge must be a finite amount greater than or equal to zero.";
 "The app's default provider has changed. Reopen the usage TUI from the current subscription usage panel." = "The app's default provider has changed. Reopen the usage TUI from the current subscription usage panel.";
+"Could not read the audit file %@." = "Could not read the audit file %@.";
 "The audit file exceeds the size limit." = "The audit file exceeds the size limit.";
 "The audit file has reached its size limit." = "The audit file has reached its size limit.";
 "The budget directory path is invalid." = "The budget directory path is invalid.";
@@ -1443,7 +1444,7 @@
 "The user confirmed settling this Claude API session per the Anthropic bill at US$%.6f." = "The user confirmed settling this Claude API session per the Anthropic bill at US$%.6f.";
 "The user explicitly reviewed and approved the change plan (summary hash %@)." = "The user explicitly reviewed and approved the change plan (summary hash %@).";
 "The user manually settled the actual charge against the Anthropic bill: US$%.6f." = "The user manually settled the actual charge against the Anthropic bill: US$%.6f.";
-"The verification CLI reported success; exit code 0, took %@ s." = "The verification CLI reported success; exit code 0, took %@ s.";
+"%@ at commit %@: the verification CLI reported success; exit code 0, took %@ s." = "%@ at commit %@: the verification CLI reported success; exit code 0, took %@ s.";
 "The workspace data root cannot be inside AgentBridge's private settings folder." = "The workspace data root cannot be inside AgentBridge's private settings folder.";
 "The workspace data root cannot be inside AgentBridge-managed workspace, shared-memory, discussion or task-board folders." = "The workspace data root cannot be inside AgentBridge-managed workspace, shared-memory, discussion or task-board folders.";
 "The workspace data root cannot be inside a Git repository." = "The workspace data root cannot be inside a Git repository.";
@@ -1498,7 +1499,7 @@
 "Used This Month" = "Used This Month";
 "Verification command rejected: %@" = "Verification command rejected: %@";
 "Verification did not finish; took %@ s.%@" = "Verification did not finish; took %@ s.%@";
-"Verification did not pass or did not finish; check the CLI output and the activity log." = "Verification did not pass or did not finish; check the CLI output and the activity log.";
+"%@ at commit %@: verification did not pass or did not finish; check the CLI output and the activity log." = "%@ at commit %@: verification did not pass or did not finish; check the CLI output and the activity log.";
 "Wait until the terminal shows an input prompt and sign-in is complete, then select “Send /usage.”" = "Wait until the terminal shows an input prompt and sign-in is complete, then select “Send /usage.”";
 "Workspace data root updated. Existing data remains at its previous location." = "Workspace data root updated. Existing data remains at its previous location.";
 "You must explicitly confirm that you reviewed the handoff before creating or linking a project." = "You must explicitly confirm that you reviewed the handoff before creating or linking a project.";

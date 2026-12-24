@@ -29,6 +29,10 @@ final class UsageModel {
     @ObservationIgnored var loadedUsageControlsScopeKey: String?
     @ObservationIgnored private var refreshedUsageStatisticsScopeKey: String?
     @ObservationIgnored private var lastUsageStatisticsRefresh: Date?
+    /// Why the last read failed. It is given again until the next read is due, as
+    /// a read goes through the events of every session of the account.
+    @ObservationIgnored private var usageStatisticsFailure: Error?
+    @ObservationIgnored private var localModelUsageFailure: Error?
     @ObservationIgnored private var refreshedLocalModelUsageScopeKey: String?
     @ObservationIgnored private var lastLocalModelUsageRefresh: Date?
     @ObservationIgnored private var refreshedAPIReconciliationScopeKey: String?
@@ -36,35 +40,40 @@ final class UsageModel {
 
     /// Reloads usage controls, ledgers, reconciliation candidates and run
     /// statistics for the selected account; called from `AppModel.refresh`.
-    func refresh(service: BridgeService, force forceUsageStatistics: Bool) throws {
+    func refresh(service: BridgeService, force forceUsageStatistics: Bool) {
         refreshUsageControlsIfNeeded(service: service)
-        if app.settings.defaultProvider == .claude, let profileID = app.selectedProfileIDs[.claude] {
-            do {
-                budgetSnapshot = try service.budgetSnapshot(profileID: profileID)
-            } catch UsageControlError.apiMonthlyLimitRequired {
-                budgetSnapshot = nil
-            }
-            if let session = app.selectedSession,
-               session.provider == .claude,
-               (session.accountProfileID ?? AccountProfile.defaultID(for: .claude)) == profileID {
-                apiCostSnapshot = try service.apiCostControlSnapshot(profileID: profileID, sessionID: session.id)
-            } else {
-                apiCostSnapshot = nil
-            }
-            try refreshAPIReconciliationCandidatesIfNeeded(
-                service: service,
-                profileID: profileID,
-                force: forceUsageStatistics
-            )
-            if app.settings.usageMode == .api { evaluateAPIBudgetThresholds() }
-        } else {
+        app.reading(.apiUsage) { try refreshAPIUsage(service: service, force: forceUsageStatistics) }
+        refreshStatistics(service: service, force: forceUsageStatistics)
+    }
+
+    /// Reloads the run and token statistics, and reports a failure of either.
+    func refreshStatistics(service: BridgeService, force: Bool) {
+        app.reading(.usageStatistics) { try refreshUsageStatisticsIfNeeded(service: service, force: force) }
+        app.reading(.localUsageStatistics) { try refreshLocalModelUsageStatisticsIfNeeded(service: service, force: force) }
+    }
+
+    private func refreshAPIUsage(service: BridgeService, force: Bool) throws {
+        guard app.settings.defaultProvider == .claude, let profileID = app.selectedProfileIDs[.claude] else {
             budgetSnapshot = nil
             apiCostSnapshot = nil
             apiReconciliationCandidates = []
             apiReconciliationSessionID = nil
+            return
         }
-        try refreshUsageStatisticsIfNeeded(service: service, force: forceUsageStatistics)
-        try refreshLocalModelUsageStatisticsIfNeeded(service: service, force: forceUsageStatistics)
+        do {
+            budgetSnapshot = try service.budgetSnapshot(profileID: profileID)
+        } catch UsageControlError.apiMonthlyLimitRequired {
+            budgetSnapshot = nil
+        }
+        if let session = app.selectedSession,
+           session.provider == .claude,
+           (session.accountProfileID ?? AccountProfile.defaultID(for: .claude)) == profileID {
+            apiCostSnapshot = try service.apiCostControlSnapshot(profileID: profileID, sessionID: session.id)
+        } else {
+            apiCostSnapshot = nil
+        }
+        try refreshAPIReconciliationCandidatesIfNeeded(service: service, profileID: profileID, force: force)
+        if app.settings.usageMode == .api { evaluateAPIBudgetThresholds() }
     }
 
     private var localUsageProfileID: UUID? {
@@ -84,8 +93,8 @@ final class UsageModel {
         let provider = app.settings.defaultProvider
         guard let profileID = app.selectedProfileIDs[provider] else { return }
         let key = "\(provider.rawValue):\(profileID.uuidString.lowercased())"
-        guard loadedUsageControlsScopeKey != key else { return }
-        do {
+        app.reading(.usageControls) {
+            guard loadedUsageControlsScopeKey != key else { return }
             usageControls = try service.usageControlSettings(provider: provider, profileID: profileID)
             apiMonthlyLimitInput = usageControls.apiMonthlyLimitUSD.map { String(format: "%.2f", $0) } ?? ""
             apiDailyLimitInput = usageControls.apiDailyLimitUSD.map { String(format: "%.2f", $0) } ?? ""
@@ -93,8 +102,6 @@ final class UsageModel {
             usageAlerts = []
             usageControlStatus = ""
             loadedUsageControlsScopeKey = key
-        } catch {
-            app.errorMessage = error.localizedDescription
         }
     }
 
@@ -106,17 +113,19 @@ final class UsageModel {
         if !force, refreshedUsageStatisticsScopeKey == scopeKey,
            let lastUsageStatisticsRefresh,
            now.timeIntervalSince(lastUsageStatisticsRefresh) < 30 {
+            if let usageStatisticsFailure { throw usageStatisticsFailure }
             return
         }
-        let snapshot = try service.usageStatistics(
-            provider: provider,
-            profileID: profileID,
-            selectedSessionID: app.selectedSessionID,
-            now: now
-        )
-        usageStatistics = snapshot
+        // After a failure, another account's or session's numbers are not shown.
+        if refreshedUsageStatisticsScopeKey != scopeKey { usageStatistics = nil }
         refreshedUsageStatisticsScopeKey = scopeKey
         lastUsageStatisticsRefresh = now
+        let result = Result {
+            try service.usageStatistics(provider: provider, profileID: profileID, selectedSessionID: app.selectedSessionID, now: now)
+        }
+        usageStatisticsFailure = result.failure
+        let snapshot = try result.get()
+        usageStatistics = snapshot
         if provider != .local {
             evaluateSubscriptionThresholds(snapshot: snapshot)
             evaluateTokenThresholds(snapshot: snapshot)
@@ -143,16 +152,17 @@ final class UsageModel {
         if !force, refreshedLocalModelUsageScopeKey == scopeKey,
            let lastLocalModelUsageRefresh,
            now.timeIntervalSince(lastLocalModelUsageRefresh) < 30 {
+            if let localModelUsageFailure { throw localModelUsageFailure }
             return
         }
-        localModelUsageStatistics = try service.usageStatistics(
-            provider: .local,
-            profileID: profileID,
-            selectedSessionID: currentLocalRunID,
-            now: now
-        )
+        if refreshedLocalModelUsageScopeKey != scopeKey { localModelUsageStatistics = nil }
         refreshedLocalModelUsageScopeKey = scopeKey
         lastLocalModelUsageRefresh = now
+        let result = Result {
+            try service.usageStatistics(provider: .local, profileID: profileID, selectedSessionID: currentLocalRunID, now: now)
+        }
+        localModelUsageFailure = result.failure
+        localModelUsageStatistics = try result.get()
     }
 
     private func refreshAPIReconciliationCandidatesIfNeeded(
@@ -497,5 +507,12 @@ final class UsageModel {
     /// Connects the usage model to the model that owns it; called once from `AppModel.init`.
     func attach(to app: AppModel) {
         owner = app
+    }
+}
+
+private extension Result {
+    var failure: Failure? {
+        if case .failure(let error) = self { return error }
+        return nil
     }
 }

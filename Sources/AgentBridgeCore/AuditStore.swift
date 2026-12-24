@@ -219,17 +219,25 @@ public final class AuditStore: @unchecked Sendable {
         }
     }
 
+    /// The session's events. One without a file has none; a file that is there
+    /// but cannot be read is an error, as usage limits count these events.
     public func events(sessionID: UUID) throws -> [AuditEvent] {
         try withStoreLock(exclusive: false) {
             let path = eventsURL.appendingPathComponent("\(sessionID.uuidString.lowercased()).jsonl")
-            guard fileManager.fileExists(atPath: path.path) else { return [] }
-            try Self.requireRegularFile(path)
-            guard let signature = AuditCompaction.signature(of: path) else { return [] }
+            guard try Self.auditFileExists(path) else { return [] }
+            guard let signature = AuditCompaction.signature(of: path) else {
+                guard try Self.auditFileExists(path) else { return [] }
+                throw Self.unreadableAuditFile(path)
+            }
             guard signature.size <= maxFileSize else {
                 throw AgentBridgeError.persistence("The audit file exceeds the size limit.")
             }
             if let cached = eventsCache, cached.path == path.path, cached.signature == signature { return cached.events }
-            guard let data = try? Data(contentsOf: path) else { return [] }
+            guard let data = try? Data(contentsOf: path) else {
+                // It may have gone since it was checked.
+                guard try Self.auditFileExists(path) else { return [] }
+                throw Self.unreadableAuditFile(path)
+            }
             let events = data.split(separator: 0x0A).compactMap { try? decoder.decode(AuditEvent.self, from: Data($0)) }
             eventsCache = (path.path, signature, events)
             return events
@@ -420,6 +428,22 @@ public final class AuditStore: @unchecked Sendable {
         guard lstat(url.path, &metadata) == 0, (metadata.st_mode & S_IFMT) == S_IFDIR else {
             throw AgentBridgeError.persistence("The directory path cannot be a symlink or a non-directory.")
         }
+    }
+
+    /// False only when there is no file. One that cannot be looked at, or that is
+    /// not a regular file, throws.
+    private static func auditFileExists(_ url: URL) throws -> Bool {
+        var metadata = stat()
+        guard lstat(url.path, &metadata) == 0 else {
+            guard errno == ENOENT else { throw unreadableAuditFile(url) }
+            return false
+        }
+        try requireRegularFile(url)
+        return true
+    }
+
+    private static func unreadableAuditFile(_ url: URL) -> AgentBridgeError {
+        .persistence("Could not read the audit file \(url.lastPathComponent).")
     }
 
     private static func requireRegularFile(_ url: URL) throws {

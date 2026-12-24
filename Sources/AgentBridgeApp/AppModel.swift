@@ -83,11 +83,17 @@ final class AppModel {
     }
     var providerHandoffDocument: ProjectHandoffMarkdownDocument?
     var providerHandoffScopeIdentifier: String?
-    /// What a refresh reads for the selected session, each on its own.
-    private enum SessionRead { case events, memory, handoffs, providerHandoff }
-    /// The failures already reported for a session, so one that repeats on every
-    /// refresh is reported once instead of each time.
-    @ObservationIgnored private var reportedReadFailures: (sessionID: UUID, messages: [SessionRead: String])?
+    /// What a refresh reads, each on its own.
+    enum RefreshRead {
+        /// For the selected session.
+        case events, memory, handoffs, providerHandoff, changeDiff
+        /// For the App, whichever session is selected.
+        case settings, accountProfiles, selectedProfileIDs, sessions, discussions, taskRecords
+        case usageControls, apiUsage, usageStatistics, localUsageStatistics
+    }
+    /// The failures already reported, so one that repeats on every refresh is
+    /// reported once instead of each time. Those of the App have no session.
+    @ObservationIgnored private var reportedReadFailures: [RefreshRead: (sessionID: UUID?, message: String)] = [:]
     /// The sessions that `events` and `projectMemoryHandoffs` were read for.
     @ObservationIgnored private var eventsSessionID: UUID?
     @ObservationIgnored private var memoryHandoffsSessionID: UUID?
@@ -455,71 +461,84 @@ final class AppModel {
         apply(reads, forceUsageStatistics: false)
     }
 
+    /// Applies each read on its own: one that fails keeps the last good values
+    /// and stops only what depends on it.
     private func apply(_ reads: RefreshReads, forceUsageStatistics: Bool) {
         guard let service else { return }
-        do {
-            let previousSelectedSessionID = selectedSessionID
-            var loadedSettings = try reads.settings.get()
-            if loadedSettings.defaultProvider == .codex, loadedSettings.usageMode == .api {
-                loadedSettings = try service.updateSettings { saved in
-                    if saved.defaultProvider == .codex, saved.usageMode == .api { saved.usageMode = .subscription }
-                }
-                status = "Codex uses its official CLI subscription sign-in. An older incompatible setting was corrected."
-                clearAPIAuthorization()
-            }
-            let localModelDraft = settings.localModel
-            let previouslySavedLocalModel = savedLocalModelSettings
-            let hasUnsavedLocalModelDraft = previouslySavedLocalModel.map { localModelDraft != $0 } ?? false
-            let persistedLocalModel = loadedSettings.localModel
-            let persistedLocalModelChanged = previouslySavedLocalModel.map { persistedLocalModel != $0 } ?? false
-            if hasUnsavedLocalModelDraft {
-                loadedSettings.localModel = localModelDraft
-            }
-            settings = loadedSettings
-            applyAccessModeLimits()
-            savedLocalModelSettings = persistedLocalModel
-            if persistedLocalModelChanged { invalidateLocalModelConnectionState() }
-            codexPath = settings.codexBinaryPath ?? ""
-            claudePath = settings.claudeBinaryPath ?? ""
-            if !defaultModelDraftsEdited {
-                defaultModelDrafts = [.codex: settings.modelDefaults(for: .codex), .claude: settings.modelDefaults(for: .claude)]
-            }
-            let profiles = try reads.accountProfiles.get()
-            let selectedIDs = try reads.selectedProfileIDs.get()
+        let previousSelectedSessionID = selectedSessionID
+        var settingsLoaded = false
+        reading(.settings) {
+            try applySettings(reads.settings, service: service)
+            settingsLoaded = true
+        }
+        let profiles = loaded(.accountProfiles, reads.accountProfiles)
+        let selectedIDs = loaded(.selectedProfileIDs, reads.selectedProfileIDs)
+        if let profiles, let selectedIDs {
             for provider in AgentProvider.allCases {
                 accountProfiles[provider] = profiles[provider]
                 selectedProfileIDs[provider] = selectedIDs[provider]
             }
-            chats.reconcileNewDiscussionTarget()
+            if settingsLoaded { chats.reconcileNewDiscussionTarget() }
             terminal.adoptSavedUsageReports(reads.savedUsageReports)
-            sessions = try reads.sessions.get()
-            chats.applyDiscussions(reads.discussions)
-            taskRecords = try reads.taskRecords.get()
-            do {
-                autonomousRuns = try reads.autonomousRuns.get().sorted { $0.plan.createdAt > $1.plan.createdAt }
-                if selectedAutonomousRunID == nil || !autonomousRuns.contains(where: { $0.id == selectedAutonomousRunID }) {
-                    selectedAutonomousRunID = autonomousRuns.first?.id
-                }
-            } catch {
-                autonomousError = error.localizedDescription
+        }
+        let loadedSessions = loaded(.sessions, reads.sessions)
+        if let loadedSessions { sessions = loadedSessions }
+        chats.applyDiscussions(reads.discussions)
+        if let records = loaded(.taskRecords, reads.taskRecords) { taskRecords = records }
+        do {
+            autonomousRuns = try reads.autonomousRuns.get().sorted { $0.plan.createdAt > $1.plan.createdAt }
+            if selectedAutonomousRunID == nil || !autonomousRuns.contains(where: { $0.id == selectedAutonomousRunID }) {
+                selectedAutonomousRunID = autonomousRuns.first?.id
             }
-            do {
-                extensions.activeExtensionConfigurations = try reads.activeExtensions.get()
-            } catch {
-                extensions.activeExtensionError = error.localizedDescription
-            }
-            if selectedSessionID == nil, let first = sessions.first {
-                selectedSessionID = first.id
-            }
-            if let selectedSessionID {
-                applySelectedSessionReads(reads, for: selectedSessionID)
-            }
-            if previousSelectedSessionID != selectedSessionID {
-                changes.loadChangePlanDraftFromSelectedSession()
-            }
-            try usage.refresh(service: service, force: forceUsageStatistics)
         } catch {
-            errorMessage = error.localizedDescription
+            autonomousError = error.localizedDescription
+        }
+        do {
+            extensions.activeExtensionConfigurations = try reads.activeExtensions.get()
+        } catch {
+            extensions.activeExtensionError = error.localizedDescription
+        }
+        // Without the sessions, the selected one's state is not known either.
+        guard loadedSessions != nil else { return }
+        if selectedSessionID == nil, let first = sessions.first {
+            selectedSessionID = first.id
+        }
+        if let selectedSessionID {
+            applySelectedSessionReads(reads, for: selectedSessionID)
+        }
+        if previousSelectedSessionID != selectedSessionID {
+            changes.loadChangePlanDraftFromSelectedSession()
+        }
+        if settingsLoaded, profiles != nil, selectedIDs != nil {
+            usage.refresh(service: service, force: forceUsageStatistics)
+        }
+    }
+
+    private func applySettings(_ result: Result<BridgeSettings, Error>, service: BridgeService) throws {
+        var loadedSettings = try result.get()
+        if loadedSettings.defaultProvider == .codex, loadedSettings.usageMode == .api {
+            loadedSettings = try service.updateSettings { saved in
+                if saved.defaultProvider == .codex, saved.usageMode == .api { saved.usageMode = .subscription }
+            }
+            status = "Codex uses its official CLI subscription sign-in. An older incompatible setting was corrected."
+            clearAPIAuthorization()
+        }
+        let localModelDraft = settings.localModel
+        let previouslySavedLocalModel = savedLocalModelSettings
+        let hasUnsavedLocalModelDraft = previouslySavedLocalModel.map { localModelDraft != $0 } ?? false
+        let persistedLocalModel = loadedSettings.localModel
+        let persistedLocalModelChanged = previouslySavedLocalModel.map { persistedLocalModel != $0 } ?? false
+        if hasUnsavedLocalModelDraft {
+            loadedSettings.localModel = localModelDraft
+        }
+        settings = loadedSettings
+        applyAccessModeLimits()
+        savedLocalModelSettings = persistedLocalModel
+        if persistedLocalModelChanged { invalidateLocalModelConnectionState() }
+        codexPath = settings.codexBinaryPath ?? ""
+        claudePath = settings.claudeBinaryPath ?? ""
+        if !defaultModelDraftsEdited {
+            defaultModelDrafts = [.codex: settings.modelDefaults(for: .codex), .claude: settings.modelDefaults(for: .claude)]
         }
     }
 
@@ -539,28 +558,28 @@ final class AppModel {
             events = loaded
             outputText = loaded.last(where: { $0.kind == "run.output" })?.message ?? ""
             eventsSessionID = sessionID
-            sessionReadSucceeded(.events, for: sessionID)
+            readSucceeded(.events, for: sessionID)
         case .failure(let error):
             if eventsSessionID != sessionID { clearEvents() }
-            sessionReadFailed(.events, for: sessionID, error)
+            readFailed(.events, for: sessionID, error)
         }
         switch reads.memory {
         case .success(let snapshot):
             showMemory(snapshot, for: sessionID)
-            sessionReadSucceeded(.memory, for: sessionID)
+            readSucceeded(.memory, for: sessionID)
         case .failure(let error):
             // The notes stay: they may be unsaved, and are written only to their own scope.
             if !memoryNotesAreLoaded { memorySnapshot = nil }
-            sessionReadFailed(.memory, for: sessionID, error)
+            readFailed(.memory, for: sessionID, error)
         }
         switch reads.handoffs {
         case .success(let handoffs):
             projectMemoryHandoffs = handoffs
             memoryHandoffsSessionID = sessionID
-            sessionReadSucceeded(.handoffs, for: sessionID)
+            readSucceeded(.handoffs, for: sessionID)
         case .failure(let error):
             if memoryHandoffsSessionID != sessionID { clearMemoryHandoffs() }
-            sessionReadFailed(.handoffs, for: sessionID, error)
+            readFailed(.handoffs, for: sessionID, error)
         }
         loadProviderHandoffMarkdown(for: sessionID)
         refreshChangeDiffIfNeeded(for: sessionID)
@@ -578,28 +597,49 @@ final class AppModel {
         memoryHandoffsSessionID = nil
     }
 
-    private func sessionReadSucceeded(_ read: SessionRead, for sessionID: UUID) {
-        if reportedReadFailures?.sessionID == sessionID {
-            reportedReadFailures?.messages[read] = nil
-        } else {
-            reportedReadFailures = nil
-        }
+    /// Notes that a read works, so its next failure is reported. A read that
+    /// belongs to the App and not to a session has no `sessionID`.
+    func readSucceeded(_ read: RefreshRead, for sessionID: UUID? = nil) {
+        forgetReportedFailures(ofSessionsOtherThan: sessionID)
+        reportedReadFailures[read] = nil
     }
 
-    /// Reports a failure unless this session already reported the same message,
-    /// also for another read. An alert still on screen is not replaced; the next
-    /// refresh after it is dismissed reports the failure.
-    private func sessionReadFailed(_ read: SessionRead, for sessionID: UUID, _ error: Error) {
+    /// Reports a failure unless the same message was already reported for this
+    /// session or for the App, also by another read. An alert still on screen is
+    /// not replaced; the next refresh after it is dismissed reports the failure.
+    func readFailed(_ read: RefreshRead, for sessionID: UUID? = nil, _ error: Error) {
+        forgetReportedFailures(ofSessionsOtherThan: sessionID)
         let message = error.localizedDescription
-        var messages = reportedReadFailures?.sessionID == sessionID ? reportedReadFailures?.messages ?? [:] : [:]
-        if !messages.values.contains(message) {
+        if !reportedReadFailures.values.contains(where: { $0.message == message }) {
             guard errorMessage == nil || errorMessage == message else { return }
             errorMessage = message
             // The setup window covers the alert and drops it on closing.
             if setupWizard.isPresented { return }
         }
-        messages[read] = message
-        reportedReadFailures = (sessionID, messages)
+        reportedReadFailures[read] = (sessionID, message)
+    }
+
+    /// Failures of the App stay, as switching sessions does not change them.
+    private func forgetReportedFailures(ofSessionsOtherThan sessionID: UUID?) {
+        guard let sessionID else { return }
+        reportedReadFailures = reportedReadFailures.filter { $0.value.sessionID == nil || $0.value.sessionID == sessionID }
+    }
+
+    /// Runs one of the App's own reads and reports how it went.
+    func reading(_ read: RefreshRead, _ body: () throws -> Void) {
+        do {
+            try body()
+            readSucceeded(read)
+        } catch {
+            readFailed(read, error)
+        }
+    }
+
+    /// What was read, or nil after reporting the failure.
+    private func loaded<Value>(_ read: RefreshRead, _ result: Result<Value, Error>) -> Value? {
+        var value: Value?
+        reading(read) { value = try result.get() }
+        return value
     }
 
     /// Shows memory read for `sessionID`. Notes already being edited for the same
@@ -634,28 +674,24 @@ final class AppModel {
             memoryNotesSource = nil
             providerHandoffDocument = nil
             providerHandoffScopeIdentifier = nil
-            reportedReadFailures = nil
+            reportedReadFailures = reportedReadFailures.filter { $0.value.sessionID == nil }
             return
         }
         apply(.load(service: service, sessionID: selectedSessionID), for: selectedSessionID)
-        do {
-            taskRecords = try service.taskRecords()
-        } catch {
-            if errorMessage == nil { errorMessage = error.localizedDescription }
-        }
+        reading(.taskRecords) { taskRecords = try service.taskRecords() }
     }
 
     private func loadProviderHandoffMarkdown(for sessionID: UUID) {
         guard let service, let session = sessions.first(where: { $0.id == sessionID }) else {
             providerHandoffDocument = nil
             providerHandoffScopeIdentifier = nil
-            sessionReadSucceeded(.providerHandoff, for: sessionID)
+            readSucceeded(.providerHandoff, for: sessionID)
             return
         }
         do {
             let document = try service.projectHandoffMarkdown(sessionID: sessionID)
             guard selectedSessionID == sessionID else { return }
-            sessionReadSucceeded(.providerHandoff, for: sessionID)
+            readSucceeded(.providerHandoff, for: sessionID)
             providerHandoffDocument = document
             providerHandoffScopeIdentifier = document == nil
                 ? nil
@@ -666,7 +702,7 @@ final class AppModel {
         } catch {
             providerHandoffDocument = nil
             providerHandoffScopeIdentifier = nil
-            sessionReadFailed(.providerHandoff, for: sessionID, error)
+            readFailed(.providerHandoff, for: sessionID, error)
         }
     }
 
@@ -702,12 +738,15 @@ final class AppModel {
                 let started = Date()
                 do {
                     let diff = try await service.changesDiff(sessionID: selectedSessionID)
-                    if self.selectedSessionID == selectedSessionID { self.changes.showChangeDiff(diff, for: selectedSessionID) }
+                    if self.selectedSessionID == selectedSessionID {
+                        self.readSucceeded(.changeDiff, for: selectedSessionID)
+                        self.changes.showChangeDiff(diff, for: selectedSessionID)
+                    }
                 } catch let error as AgentBridgeError where error.isSessionBusy {
                     // Held by other work on this session; keep what is shown.
                 } catch {
                     if self.selectedSessionID == selectedSessionID {
-                        self.errorMessage = error.localizedDescription
+                        self.readFailed(.changeDiff, for: selectedSessionID, error)
                         self.changes.changeDiffFailed(for: selectedSessionID)
                     }
                 }
@@ -749,12 +788,7 @@ final class AppModel {
         memoryHandoffTargetSessionID = nil
         refreshSelectedEvents()
         if let service {
-            do {
-                try usage.refreshUsageStatisticsIfNeeded(service: service, force: true)
-                try usage.refreshLocalModelUsageStatisticsIfNeeded(service: service, force: true)
-            } catch {
-                errorMessage = error.localizedDescription
-            }
+            usage.refreshStatistics(service: service, force: true)
         }
     }
 
@@ -1654,9 +1688,12 @@ final class AppModel {
                 changes[session.id].verificationResult = result
                 passed = result.succeeded
                 cancelled = result.wasCancelled
+                // Another session may be selected by now, so the status names this one.
+                let repository = URL(fileURLWithPath: session.sourceRepositoryPath).lastPathComponent
+                let commit = String(session.snapshotCommit.prefix(12))
                 status = result.succeeded
-                    ? "The verification CLI reported success; exit code 0, took \(String(format: "%.2f", result.durationSeconds)) s."
-                    : "Verification did not pass or did not finish; check the CLI output and the activity log."
+                    ? localizedFormat("%@ at commit %@: the verification CLI reported success; exit code 0, took %@ s.", repository, commit, String(format: "%.2f", result.durationSeconds))
+                    : localizedFormat("%@ at commit %@: verification did not pass or did not finish; check the CLI output and the activity log.", repository, commit)
             } catch {
                 errorMessage = error.localizedDescription
             }

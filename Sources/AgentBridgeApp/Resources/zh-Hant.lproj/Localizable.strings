@@ -1267,6 +1267,7 @@
 "The account sign-in directory is missing or is not a secure private directory." = "帳戶登入資料夾不存在或不是安全的私有資料夾。";
 "The actual API charge must be a finite amount greater than or equal to zero." = "API 實際費用必須是有限且大於或等於零的金額。";
 "The app's default provider has changed. Reopen the usage TUI from the current subscription usage panel." = "目前 App 預設 provider 已變更；請從目前的訂閱用量面板重新開啟 usage TUI。";
+"Could not read the audit file %@." = "無法讀取稽核檔案 %@。";
 "The audit file exceeds the size limit." = "稽核檔案超過大小上限。";
 "The audit file has reached its size limit." = "稽核檔案已達大小上限。";
 "The budget directory path is invalid." = "預算資料夾路徑無效。";
@@ -1443,7 +1444,7 @@
 "The user confirmed settling this Claude API session per the Anthropic bill at US$%.6f." = "使用者確認將依 Anthropic 帳單，以 US$%.6f 結算此 Claude API 工作階段。";
 "The user explicitly reviewed and approved the change plan (summary hash %@)." = "使用者已明確檢視並核准變更計畫（摘要雜湊 %@）。";
 "The user manually settled the actual charge against the Anthropic bill: US$%.6f." = "使用者已對照 Anthropic 帳單，手動結算實際費用 US$%.6f。";
-"The verification CLI reported success; exit code 0, took %@ s." = "驗證 CLI 回報成功；退出代碼 0，耗時 %@ 秒。";
+"%@ at commit %@: the verification CLI reported success; exit code 0, took %@ s." = "%@（提交版本 %@）：驗證 CLI 回報成功；退出代碼 0，耗時 %@ 秒。";
 "The workspace data root cannot be inside AgentBridge's private settings folder." = "工作區資料根目錄不能位於 AgentBridge 私人設定資料夾內。";
 "The workspace data root cannot be inside AgentBridge-managed workspace, shared-memory, discussion or task-board folders." = "工作區資料根目錄不能位於 AgentBridge 管理的工作區、共用記憶、討論或任務看板資料夾內。";
 "The workspace data root cannot be inside a Git repository." = "工作區資料根目錄不能位於 Git 儲存庫內。";
@@ -1498,7 +1499,7 @@
 "Used This Month" = "本月已用";
 "Verification command rejected: %@" = "驗證指令遭拒：%@";
 "Verification did not finish; took %@ s.%@" = "驗證未完成；耗時 %@ 秒。%@";
-"Verification did not pass or did not finish; check the CLI output and the activity log." = "驗證未通過或未完成；請查看 CLI 輸出與活動記錄。";
+"%@ at commit %@: verification did not pass or did not finish; check the CLI output and the activity log." = "%@（提交版本 %@）：驗證未通過或未完成；請查看 CLI 輸出與活動記錄。";
 "Wait until the terminal shows an input prompt and sign-in is complete, then select “Send /usage.”" = "等終端顯示可輸入提示符並完成登入後，再按「送出 /usage」。";
 "Workspace data root updated. Existing data remains at its previous location." = "工作區資料根目錄已更新；舊資料仍保留在原位置。";
 "You must explicitly confirm that you reviewed the handoff before creating or linking a project." = "建立或連結專案前必須明確確認已檢視交接內容。";

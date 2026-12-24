@@ -157,6 +157,30 @@ final class AuditStoreGrowthTests: XCTestCase {
         XCTAssertEqual(try store.events(sessionID: sessionID).map(\.message), ["one", "two"])
     }
 
+    func testAnUnreadableEventFileIsAnErrorAndAMissingOneIsEmpty() throws {
+        let (root, store) = try makeStore()
+        let sessionID = UUID()
+        let events = root.appendingPathComponent("state/events"), file = events.appendingPathComponent("\(sessionID.uuidString.lowercased()).jsonl")
+        func setMode(_ mode: Int, _ url: URL) throws {
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
+        }
+        defer {
+            try? setMode(0o700, events)
+            try? FileManager.default.removeItem(at: root)
+        }
+        XCTAssertEqual(try store.events(sessionID: sessionID).count, 0)
+        try store.appendEvent(AuditEvent(sessionID: sessionID, kind: "run.started", message: "one"))
+        let message = "Could not save session data: Could not read the audit file \(file.lastPathComponent)."
+        for (url, mode) in [(file, 0o600), (events, 0o700)] {
+            try setMode(0o000, url)
+            XCTAssertThrowsError(try store.events(sessionID: sessionID)) { XCTAssertEqual($0.localizedDescription, message) }
+            try setMode(mode, url)
+        }
+        XCTAssertEqual(try store.events(sessionID: sessionID).map(\.message), ["one"])
+        try FileManager.default.removeItem(at: file)
+        XCTAssertEqual(try store.events(sessionID: sessionID).count, 0)
+    }
+
     func testAnEventFileFullOfSmallEventsStillFailsClearly() throws {
         let (root, store) = try makeStore()
         defer { try? FileManager.default.removeItem(at: root) }
