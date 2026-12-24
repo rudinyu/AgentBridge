@@ -2,9 +2,9 @@
 
 [繁體中文](PRODUCT_GAP_STUDY.zh-TW.md)
 
-**Research date:** 2026-12-23
+**Research date:** 2026-12-23. The AgentBridge entries were updated on 2026-12-24 for 0.23.0; the other products were not checked again.
 
-**Scope:** AgentBridge 0.22.0 source and documentation, compared with public pages of six products: the Codex app, Claude Code Desktop, Conductor, Orca, Emdash and Nimbalyst, with a short note on Cursor. This is a feature and positioning study. The other products were not installed or tested, and model quality, speed and cost were not measured.
+**Scope:** AgentBridge 0.23.0 source and documentation, compared with public pages of six products: the Codex app, Claude Code Desktop, Conductor, Orca, Emdash and Nimbalyst, with a short note on Cursor. This is a feature and positioning study. The other products were not installed or tested, and model quality, speed and cost were not measured.
 
 This edition replaces the 2026-10-26 study of AgentBridge 0.2.0, which remains in the Git history.
 
@@ -12,15 +12,15 @@ This edition replaces the 2026-10-26 study of AgentBridge 0.2.0, which remains i
 
 The main gap of the 0.2.0 study is closed. AgentBridge now covers the loop from an approved plan to an isolated change, a diff, a verification run and a pull request.
 
-The gap has moved to **what happens after the first result**. The other products let people comment on a line of the diff, send a failing CI check back to the agent, and keep working when a usage limit is reached. AgentBridge has none of these three.
+The gap has moved to **what happens after the first result**. The other products let people comment on a line of the diff, send a failing CI check back to the agent, and keep working when a usage limit is reached. Since 0.23.0 AgentBridge has the first. It has neither of the other two.
 
 Running Codex and Claude side by side is no longer distinctive, because Conductor, Orca, Emdash and Nimbalyst all do it. What still sets AgentBridge apart is the combination of consented memory shared between providers, approval bound to an exact plan and diff, spending limits checked before a paid call, and local models that can make reviewed changes.
 
-**Recommended next step:** comments on diff lines that become the next change request.
+**Recommended next step:** CI results for the pull requests it opens.
 
 ## What changed since 0.2.0
 
-| Gap in the 0.2.0 study | AgentBridge 0.22.0 |
+| Gap in the 0.2.0 study | AgentBridge 0.23.0 |
 | --- | --- |
 | No safe way to deliver code changes | Closed: approved plan, isolated change, full diff, restore per file, verification, local branch, then commit, push and pull request after confirmation |
 | No view of what the agent is doing | Closed: activity timeline and task board |
@@ -40,7 +40,7 @@ Running Codex and Claude side by side is no longer distinctive, because Conducto
 | Agents | Codex, Claude, local models | Codex | Claude | Claude, Codex, Cursor and others | Many CLI agents | Many CLI agents | Codex, Claude; others in alpha |
 | Isolated workspaces | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Diff review | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| Comments on diff lines | **No** | Yes | Yes | Not found | Yes | Not found | Not found |
+| Comments on diff lines | Yes | Yes | Yes | Not found | Yes | Not found | Not found |
 | Opens pull requests | Yes | Yes | Yes | Yes | Yes | Yes | Not found |
 | CI status or fixes | **No** | Yes | Yes | Yes | Yes | Yes | Not found |
 | Issue trackers | **No** | Not checked | Through connectors | Not checked | GitHub, Linear | GitHub, Linear, Jira and others | Not found |
@@ -75,10 +75,11 @@ These strengths suit people who use more than one subscription and want to appro
 
 ### P1: finish the loop after the first result
 
-1. **Comments on diff lines.** Select lines in **Changes**, write a comment, and collect the comments into the next change request. The plan would still need approval. This extends an existing screen and needs no new service.
-2. **CI results for opened pull requests.** Show check status through `gh`, which AgentBridge already uses, and let the user place a failing log in **What should change?**. Nothing should run or push without approval.
-3. **Help when a limit is reached.** Recognize the provider's limit error, then offer **Quick continue in another provider** or a reminder at the reset time when it is known. Keep the switch manual, because each account has its own memory consent.
-4. **Images and file references in project work.** Bring the Chats image support to project conversations and change requests, and add `@file` references.
+**Done in 0.23.0:** comments on diff lines. Select lines in **Changes**, write a comment, and collect the comments into the next change request. The plan still needs approval.
+
+1. **CI results for opened pull requests.** Show check status through `gh`, which AgentBridge already uses, and let the user place a failing log in **What should change?**. Nothing should run or push without approval.
+2. **Help when a limit is reached.** Recognize the provider's limit error, then offer **Quick continue in another provider** or a reminder at the reset time when it is known. Keep the switch manual, because each account has its own memory consent.
+3. **Images and file references in project work.** Bring the Chats image support to project conversations and change requests, and add `@file` references.
 
 ### P2: useful, but less urgent
 
@@ -97,8 +98,8 @@ These strengths suit people who use more than one subscription and want to appro
 
 - The Codex and Claude pages were too long to read in full, so some entries rely on extracted summaries. Neither page set gives dates for most features.
 - Emdash, Nimbalyst and part of the Orca information comes from their repository pages. Their separate documentation may list more.
-- **No** in the AgentBridge column was checked by searching the 0.22.0 source.
-- AgentBridge 0.22.0 itself still needs live checks: sending images to real Codex, Claude and local models, and starting the app on Apple silicon.
+- **No** in the AgentBridge column was checked by searching the 0.22.0 source, and 0.23.0 added only the line comments.
+- AgentBridge 0.23.0 was checked on an Intel Mac with isolated test data: adding a line comment to a change request, keeping comments and unfinished text after a restart, keeping them apart between sessions, and an account whose limits cannot be read. It still needs live checks: selecting lines by Shift-clicking line numbers, runs and images with real Codex, Claude and local models, and starting the app on Apple silicon.
 - Check a product's page again before making a decision that depends on one entry.
 
 ## Sources
