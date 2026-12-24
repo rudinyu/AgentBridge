@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **CI results of a pull request.** After AgentBridge opened a pull request, **Check CI Results** in **Changes** reads its CI checks once with `gh` and lists them, failures first. It says when the pull request is merged or closed, or when its newest commit is not the one AgentBridge pushed; an unknown state, a cancelled check or no checks at all never count as passed. **Show Failing Log…** shows the part of a failed GitHub Actions log that says what went wrong, with secrets of known forms redacted, for you to edit and add after your own text in **What should change?**. Nothing is polled, run, sent to a model or pushed, and log text is not written to the activity log. Fixing a failure is a new plan, run and verification, and applying it goes to a new branch and a new pull request.
+- `agentbridge changes checks SESSION-ID [--failed-log]` prints the same results and logs.
+
 ## 0.23.0 — 2026-12-24
 
 ### Added

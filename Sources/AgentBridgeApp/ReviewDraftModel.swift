@@ -507,6 +507,24 @@ final class ReviewDraftModel {
         }
     }
 
+    /// The request with `text` in place of `previous`, or after what the user has
+    /// there when `previous` is not there word for word. It stays as it is when
+    /// it already holds `text`.
+    func requestText(adding text: String, replacing previous: String?, sessionID: UUID) -> String {
+        let request = draft(for: sessionID).requestText
+        return DiffReviewRequestText.contains(text, in: request) ? request : DiffReviewRequestText.inserting(text, into: request, replacing: previous)
+    }
+
+    /// Adds `text` and leaves the rest alone, so the comments added before can
+    /// still be updated. False if it was already there.
+    func addToRequest(_ text: String, replacing previous: String?, sessionID: UUID) -> Bool {
+        let new = requestText(adding: text, replacing: previous, sessionID: sessionID)
+        let draft = draft(for: sessionID)
+        guard new != draft.requestText else { return false }
+        draft.requestText = new
+        return true
+    }
+
     /// Whether the request still holds comments as they were added before the
     /// diff or the comments changed.
     func requestHoldsOlderComments(_ draft: SessionReviewDraft, in diff: WorkspaceChangeDiff) -> Bool {

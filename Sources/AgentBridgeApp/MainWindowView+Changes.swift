@@ -493,6 +493,10 @@ extension MainWindowView {
                 .environment(\.locale, model.appLanguage.locale)
                 .interactiveDismissDisabled(model.changes.isOpeningPullRequest)
         }
+        .sheet(isPresented: Bindable(model.changes.checks).isShowingLog) {
+            PullRequestCheckLogSheet(model: model)
+                .environment(\.locale, model.appLanguage.locale)
+        }
     }
 
     /// The branch and worktree the verified changes were applied to, and the
@@ -510,6 +514,7 @@ extension MainWindowView {
                         Text(model.localizedFormat("Pull request: %@", url)).font(.caption.monospaced()).textSelection(.enabled)
                         Button("Open in Browser") { model.changes.openPullRequestInBrowser(url) }
                     }
+                    PullRequestChecksSection(model: model, session: session)
                 } else if session.appliedCommit != nil {
                     Text("Some steps are done. Open the sheet to see them and continue.")
                         .font(.caption2).foregroundStyle(.secondary)

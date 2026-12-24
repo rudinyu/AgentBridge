@@ -108,6 +108,8 @@ final class ChangeReviewModel {
     /// this Mac until they are cleared or the session is removed, and are sent
     /// only as the request of a plan draft the user starts.
     let drafts = ReviewDraftModel()
+    /// The CI results of each session's pull request.
+    let checks = PullRequestChecksModel()
     /// The session whose diff could not be loaded, until a load succeeds.
     private var changeDiffFailedSessionID: UUID?
 
@@ -163,6 +165,7 @@ final class ChangeReviewModel {
     /// Forgets everything held for a removed session.
     func forget(sessionID: UUID) {
         drafts.forget(sessionID: sessionID)
+        checks.forget(sessionID: sessionID)
         valuesBySession[sessionID] = nil
         pullRequestStates[sessionID] = nil
         if pullRequestSessionID == sessionID {
@@ -197,6 +200,7 @@ final class ChangeReviewModel {
         // The sheet is about the session it was opened for. Steps already
         // confirmed there go on, and report to that session.
         if pullRequestSessionID != app.selectedSessionID { isShowingPullRequestSheet = false }
+        checks.selectedSessionDidChange()
         if let sessionID = app.selectedSessionID { drafts.pickUpSavedDraft(for: sessionID) }
     }
 
@@ -867,5 +871,6 @@ final class ChangeReviewModel {
     func attach(to app: AppModel) {
         owner = app
         drafts.attach { [weak app] in app?.service }
+        checks.attach(to: app)
     }
 }
