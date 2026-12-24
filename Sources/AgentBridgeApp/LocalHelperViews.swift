@@ -220,9 +220,10 @@ struct LocalHelperPreviewDisclosure: View {
 struct LocalHelperNotes: View {
     @Bindable var model: AppModel
     let task: LocalHelperTask
+    let sessionID: UUID
 
     var body: some View {
-        ForEach(model.localHelper.notes[task] ?? [], id: \.self) { note in
+        ForEach(model.localHelper.notes(task, for: sessionID), id: \.self) { note in
             Label(model.localized(note), systemImage: "info.circle")
                 .font(.caption2).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

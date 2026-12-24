@@ -211,8 +211,9 @@ extension AgentBridgeCLI {
             print("Nothing was removed. To delete the work listed above, add --discard-unsaved-work.")
             return
         }
-        try await service.removeSession(sessionID: sessionID, reviewed: preview)
+        let outcome = try await service.removeSession(sessionID: sessionID, reviewed: preview)
         print("Removed the session and deleted its isolated workspace. Its audit events and usage records are kept.")
+        if let warning = outcome.warning { throw AgentBridgeError.persistence(warning) }
     }
 
     static func runCommand(_ arguments: [String], service: BridgeService) async throws {

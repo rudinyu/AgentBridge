@@ -137,7 +137,7 @@ final class ReviewDraftModelTests: XCTestCase {
         XCTAssertNil(model.changes.changeDiff(for: b.id))
         model.selectedSessionID = b.id
         model.selectedSessionDidChange()
-        XCTAssertNil(model.changes.changeDiff)
+        XCTAssertNil(model.changes.changeDiff(for: a.id))
     }
 
     // MARK: Comments

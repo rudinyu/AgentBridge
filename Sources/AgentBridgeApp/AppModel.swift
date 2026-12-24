@@ -75,9 +75,12 @@ final class AppModel {
     var selectedMemoryTurnIDs = Set<UUID>()
     var includeMemoryNotes = false
     var continuationTargetProvider: AgentProvider = .codex
-    var continuationDoneSummary = ""
-    var continuationNextStep = ""
-    var continuationSuggestedPrompt = ""
+    /// The optional handoff details, unsent and in memory, by source session.
+    private var continuations: [UUID: LocalHelperFill.HandoffFields] = [:]
+    subscript(continuation sessionID: UUID) -> LocalHelperFill.HandoffFields {
+        get { continuations[sessionID] ?? LocalHelperFill.HandoffFields(done: "", next: "", prompt: "") }
+        set { continuations[sessionID] = newValue }
+    }
     var providerHandoffDocument: ProjectHandoffMarkdownDocument?
     var providerHandoffScopeIdentifier: String?
     /// The last handoff-load failure shown for a session, so a failure that
@@ -595,7 +598,7 @@ final class AppModel {
     /// which would leave other work on the session little chance to start.
     private func refreshChangeDiffIfNeeded(for selectedSessionID: UUID) {
         guard changeDiffIsWanted(for: selectedSessionID) else {
-            changes.changeDiff = nil
+            changes.clearChangeDiff()
             changeDiffReloadsRequested.remove(selectedSessionID)
             return
         }
@@ -638,12 +641,23 @@ final class AppModel {
             && selectedSession?.status != .running
     }
 
+    /// Drops everything the App holds for a session that was just removed.
+    func forgetRemovedSession(_ sessionID: UUID) {
+        changes.forget(sessionID: sessionID)
+        localHelper.forget(sessionID: sessionID)
+        continuations[sessionID] = nil
+        recentProjectPrompts[sessionID] = nil
+        if lastRunFailure?.sessionID == sessionID { lastRunFailure = nil }
+        if selectedSessionID == sessionID { selectedSessionID = nil }
+    }
+
     func selectedSessionDidChange() {
         clearAPIAuthorization()
         changes.selectedSessionDidChange()
-        localHelper.cancelReplacingChangeRequest()
+        localHelper.selectedSessionDidChange()
         changes.loadChangePlanDraftFromSelectedSession()
         selectedMemoryTurnIDs = []
+        includeMemoryNotes = false
         memoryHandoffTargetSessionID = nil
         refreshSelectedEvents()
         if let service {
@@ -1303,6 +1317,8 @@ final class AppModel {
             errorMessage = "Enter the change request for the assistant."
             return
         }
+        let localPaths = changes.selectedLocalPaths.sorted()
+        let localNewPaths = changes.localNewFilePaths
         let cancellation = CancellationFlag()
         activeRunFlags[session.id] = cancellation
         activeRunSessionID = session.id
@@ -1318,7 +1334,7 @@ final class AppModel {
                 activeRunSessionID = activeRunFlags.keys.first
                 refresh()
                 refreshSelectedEvents()
-                if session.provider == .local { changes.refreshLocalPreviews() }
+                if session.provider == .local, selectedSessionID == session.id { changes.refreshLocalPreviews() }
                 workNotifier.workFinished(FinishedWork(
                     outcome: .changeRun(succeeded: succeeded),
                     target: .session(session.id),
@@ -1334,13 +1350,13 @@ final class AppModel {
                         request: promptValue,
                         planID: plan.id,
                         reviewedDigest: plan.reviewDigest,
-                        filePaths: changes.selectedLocalPaths.sorted(),
-                        newFilePaths: changes.localNewFilePaths,
+                        filePaths: localPaths,
+                        newFilePaths: localNewPaths,
                         cancellation: cancellation
                     ) { [weak self] message in
                         Task { @MainActor [weak self] in self?.status = message }
                     }
-                    changes.localChangeResult = result
+                    changes[session.id].localChangeResult = result
                     outputText = result.summary
                 } else {
                     let output = try await service.runChanges(
@@ -1370,7 +1386,7 @@ final class AppModel {
 
     func fixLocalChanges() {
         guard let service, let session = selectedSession,
-              session.provider == .local, let result = changes.verificationResult,
+              session.provider == .local, let result = changes[session.id].verificationResult,
               !result.succeeded, !result.wasCancelled, result.skippedReason == nil else {
             errorMessage = localized("A failed verification is required before fixing changes with Local.")
             return
@@ -1386,6 +1402,9 @@ final class AppModel {
             return
         }
         let failure = LocalHelperVerificationFailure(result: result, workspacePath: session.workspacePath)
+        let note = changes.localFixNote
+        let localPaths = changes.selectedLocalPaths.sorted()
+        let localNewPaths = changes.localNewFilePaths
         let cancellation = CancellationFlag()
         activeRunFlags[session.id] = cancellation
         activeRunSessionID = session.id
@@ -1401,7 +1420,7 @@ final class AppModel {
                 activeRunSessionID = activeRunFlags.keys.first
                 refresh()
                 refreshSelectedEvents()
-                changes.refreshLocalPreviews()
+                if selectedSessionID == session.id { changes.refreshLocalPreviews() }
                 workNotifier.workFinished(FinishedWork(
                     outcome: .changeRun(succeeded: succeeded),
                     target: .session(session.id),
@@ -1414,14 +1433,14 @@ final class AppModel {
                 let result = try await service.fixLocalChanges(
                     sessionID: session.id,
                     failure: failure,
-                    note: changes.localFixNote,
-                    filePaths: changes.selectedLocalPaths.sorted(),
-                    newFilePaths: changes.localNewFilePaths,
+                    note: note,
+                    filePaths: localPaths,
+                    newFilePaths: localNewPaths,
                     cancellation: cancellation
                 ) { [weak self] message in
                     Task { @MainActor [weak self] in self?.status = message }
                 }
-                changes.localChangeResult = result
+                changes[session.id].localChangeResult = result
                 outputText = result.summary
                 status = "The Local fix is ready; review the full file diff and verify it again."
                 succeeded = true
@@ -1485,7 +1504,8 @@ final class AppModel {
                     }
                 }
                 guard selectedSessionID == session.id else {
-                    status = "The drafted plan was for a session that is no longer selected, so it was not filled in."
+                    changes.keepDraft(draft, fieldsAtStart: fieldsAtStart, for: session.id)
+                    status = "The drafted plan is ready. Select its session again to see it in the plan form."
                     return
                 }
                 changes.receiveDraft(draft, fieldsAtStart: fieldsAtStart)
@@ -1508,25 +1528,25 @@ final class AppModel {
             return
         }
         guard activeRunFlags.count < 3 else { errorMessage = "Up to three tasks can run at once."; return }
-        let executable = custom ? URL(fileURLWithPath: changes.customVerifierPath) : nil
-        let arguments = custom ? changes.customVerifierArgumentsText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) : []
+        let executable = custom ? URL(fileURLWithPath: changes[session.id].customVerifierPath) : nil
+        let arguments = custom ? changes[session.id].customVerifierArgumentsText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) : []
         let cancellation = CancellationFlag()
         activeRunFlags[session.id] = cancellation
         activeRunSessionID = session.id
         isRunning = true
-        changes.isVerifying = true
-        changes.verificationResult = nil
+        changes.verifyingSessionIDs.insert(session.id)
+        changes[session.id].verificationResult = nil
         Task { @MainActor [self] in
             var passed = false
             var cancelled = false
             defer {
                 activeRunFlags.removeValue(forKey: session.id)
                 isRunning = !activeRunFlags.isEmpty
-                changes.isVerifying = false
+                changes.verifyingSessionIDs.remove(session.id)
                 activeRunSessionID = activeRunFlags.keys.first
                 refresh()
                 refreshSelectedEvents()
-                if session.provider == .local { changes.refreshLocalPreviews() }
+                if session.provider == .local, selectedSessionID == session.id { changes.refreshLocalPreviews() }
                 workNotifier.workFinished(FinishedWork(
                     outcome: .verification(passed: passed),
                     target: .session(session.id),
@@ -1543,7 +1563,7 @@ final class AppModel {
                     customCommandApproved: custom,
                     cancellation: cancellation
                 )
-                changes.verificationResult = result
+                changes[session.id].verificationResult = result
                 passed = result.succeeded
                 cancelled = result.wasCancelled
                 status = result.succeeded
@@ -1639,9 +1659,10 @@ final class AppModel {
             errorMessage = localized("Choose a different provider for the handoff target.")
             return
         }
-        let userDone = continuationDoneSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-        let userNext = continuationNextStep.trimmingCharacters(in: .whitespacesAndNewlines)
-        let userSuggestedPrompt = continuationSuggestedPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let details = self[continuation: source.id]
+        let userDone = details.done.trimmingCharacters(in: .whitespacesAndNewlines)
+        let userNext = details.next.trimmingCharacters(in: .whitespacesAndNewlines)
+        let userSuggestedPrompt = details.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let usedLocalFallback = userDone.isEmpty || userNext.isEmpty || userSuggestedPrompt.isEmpty
         let done = userDone.isEmpty ? Self.localHandoffFallbackDone : userDone
         let next = userNext.isEmpty ? Self.localHandoffFallbackNextStep : userNext
@@ -1690,9 +1711,7 @@ final class AppModel {
             )
             providerHandoffDocument = document
             providerHandoffScopeIdentifier = handoffScopeIdentifier
-            continuationDoneSummary = ""
-            continuationNextStep = ""
-            continuationSuggestedPrompt = ""
+            continuations[source.id] = nil
             status = localized("Quick continuation saved. Switching to the selected provider and account…")
             selectDefaultProvider(targetProvider) { [weak self] result in
                 guard let self else { return }

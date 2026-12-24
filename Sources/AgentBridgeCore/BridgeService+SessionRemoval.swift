@@ -1,5 +1,20 @@
 import Foundation
 
+/// What removing a session did. In both cases the session is gone.
+public enum SessionRemovalOutcome: Equatable, Sendable {
+    case removed
+    /// The private file with its unsent text and comments could not be deleted.
+    case removedKeepingUnsentText
+
+    /// What the user must be told, if anything is left.
+    public var warning: String? {
+        switch self {
+        case .removed: nil
+        case .removedKeepingUnsentText: "The session was removed, but its unsent text and comments could not be deleted."
+        }
+    }
+}
+
 extension BridgeService {
     /// What removing the session would delete. Nothing is changed.
     public func sessionRemovalPreview(sessionID: UUID) async throws -> SessionRemovalPreview {
@@ -16,7 +31,10 @@ extension BridgeService {
     /// counts, or refs. Edits to files the review already listed are not
     /// detected; those files were shown as lost either way. A session that is
     /// running, or has a paid API call not yet reconciled, cannot be removed.
-    public func removeSession(sessionID: UUID, reviewed: SessionRemovalPreview) async throws {
+    ///
+    /// It throws only when the session was not removed. The outcome says whether
+    /// its unsent text went with it.
+    public func removeSession(sessionID: UUID, reviewed: SessionRemovalPreview) async throws -> SessionRemovalOutcome {
         guard reviewed.sessionID == sessionID else {
             throw AgentBridgeError.sessionMismatch("The reviewed removal is for a different session.")
         }
@@ -48,8 +66,9 @@ extension BridgeService {
         // After the record says it is removed, so a save that was waiting is refused.
         do {
             try deleteReviewDraft(sessionID: sessionID)
+            return .removed
         } catch {
-            throw AgentBridgeError.persistence("The session was removed, but its unsent text and comments could not be deleted.")
+            return .removedKeepingUnsentText
         }
     }
 }

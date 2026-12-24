@@ -187,7 +187,7 @@ final class SessionRunRequestTests: XCTestCase {
         func handOff() async throws {
             selectSession(source.id, in: model)
             model.continuationTargetProvider = .claude
-            model.continuationSuggestedPrompt = "Continue here."
+            model[continuation: source.id].prompt = "Continue here."
             model.quickContinueAndSwitch()
             try await waitUntil { !model.isSwitchingTarget && model.selectedSessionID == target.id }
             XCTAssertNil(model.errorMessage)
@@ -222,7 +222,7 @@ final class SessionRunRequestTests: XCTestCase {
         model.requestedAccessMode = .readOnly
         selectSession(source.id, in: model)
         model.continuationTargetProvider = .claude
-        model.continuationSuggestedPrompt = "Continue here."
+        model[continuation: source.id].prompt = "Continue here."
         model.quickContinueAndSwitch()
         try await waitUntil { !model.isSwitchingTarget && model.selectedSessionID == target.id }
         XCTAssertEqual(fixture.text(target), "Continue here.")

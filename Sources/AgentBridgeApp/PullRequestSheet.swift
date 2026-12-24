@@ -136,7 +136,8 @@ struct PullRequestSheet: View {
                     .font(.caption2).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 LocalHelperPreviewDisclosure(model: model, task: .commitText, session: session)
-                LocalHelperNotes(model: model, task: .commitText)
+                    .id(session.id)
+                LocalHelperNotes(model: model, task: .commitText, sessionID: session.id)
             }
             .alert(
                 model.localized("Replace the commit and pull request text with the local model's draft?"),

@@ -81,7 +81,7 @@ extension MainWindowView {
                 }
 
                 verificationPanel(session)
-                if session.provider == .local, let result = model.changes.localChangeResult {
+                if session.provider == .local, let result = model.changes[session.id].localChangeResult {
                     GroupBox("Local model change summary") {
                         Text(result.summary).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -263,7 +263,7 @@ extension MainWindowView {
                     .font(.caption2).foregroundStyle(.secondary)
                 HStack {
                     Button("Run .codex/ci.sh") { model.runVerification() }
-                        .disabled(!model.canStartAnotherRun || model.isSwitchingTarget || model.changes.changeDiff?.files.isEmpty != false)
+                        .disabled(!model.canStartAnotherRun || model.isSwitchingTarget || model.changes.changeDiff(for: session.id)?.files.isEmpty != false)
                     if model.selectedSessionIsRunning { Button("Cancel verification") { model.cancelSession(session.id) } }
                     if model.changes.verifiedCurrentDiff {
                         Label("Current diff verified", systemImage: "checkmark.seal.fill").font(.caption).foregroundStyle(.green)
@@ -274,20 +274,22 @@ extension MainWindowView {
                 DisclosureGroup("Use an approved custom verifier") {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            TextField("Absolute executable path", text: Bindable(model.changes).customVerifierPath)
-                            Button("Choose…") { model.changes.chooseCustomVerifier() }
+                            TextField("Absolute executable path", text: Bindable(model.changes)[session.id].customVerifierPath)
+                                .id(session.id)
+                            Button("Choose…") { model.changes.chooseCustomVerifier(for: session.id) }
                         }
                         Text("Arguments · one argv item per line; spaces stay inside that argument")
                             .font(.caption2).foregroundStyle(.secondary)
-                        TextEditor(text: Bindable(model.changes).customVerifierArgumentsText)
+                        TextEditor(text: Bindable(model.changes)[session.id].customVerifierArgumentsText)
+                            .id(session.id)
                             .font(.system(.caption, design: .monospaced))
                             .frame(minHeight: 45, maxHeight: 85)
                         Button("Approve and run this executable with these arguments") { model.runVerification(custom: true) }
-                            .disabled(model.changes.customVerifierPath.isEmpty || !model.canStartAnotherRun || model.changes.changeDiff?.files.isEmpty != false)
+                            .disabled(model.changes[session.id].customVerifierPath.isEmpty || !model.canStartAnotherRun || model.changes.changeDiff(for: session.id)?.files.isEmpty != false)
                     }
                     .padding(.top, 4)
                 }
-                if let result = model.changes.verificationResult {
+                if let result = model.changes[session.id].verificationResult {
                     HStack(spacing: 10) {
                         Text("Exit: \(result.exitCode.map(String.init) ?? model.localized("value.notReported"))")
                         Text("Duration: \(String(format: "%.3f", result.durationSeconds))s")
@@ -345,7 +347,8 @@ extension MainWindowView {
                 model.localHelper.explainFailure(session: session, result: result)
             }
             LocalHelperPreviewDisclosure(model: model, task: .explainFailure, session: session)
-            LocalHelperNotes(model: model, task: .explainFailure)
+                .id(session.id)
+            LocalHelperNotes(model: model, task: .explainFailure, sessionID: session.id)
             if let explanation = model.localHelper.explanation(for: session, result: result) {
                 Text(model.localized("The local model's explanation. It may be wrong, and it is not saved."))
                     .font(.caption.weight(.semibold))
@@ -377,7 +380,8 @@ extension MainWindowView {
                 model.localHelper.summarizeChanges(session: session, diff: diff)
             }
             LocalHelperPreviewDisclosure(model: model, task: .changeSummary, session: session)
-            LocalHelperNotes(model: model, task: .changeSummary)
+                .id(session.id)
+            LocalHelperNotes(model: model, task: .changeSummary, sessionID: session.id)
             if let summary = model.localHelper.summary(for: session, diff: diff) {
                 Label(model.localized("The local model's opinion. It is not a substitute for verification or your own review, and it is not saved."), systemImage: "exclamationmark.bubble")
                     .font(.caption.weight(.semibold)).foregroundStyle(.orange)
@@ -406,13 +410,13 @@ extension MainWindowView {
                     Spacer()
                     Button("Refresh diff") { model.refreshSelectedEvents() }
                     Button("Export patch…") { model.changes.exportChangePatch() }
-                        .disabled(model.changes.changeDiff?.files.isEmpty != false)
+                        .disabled(shownDiff?.files.isEmpty != false)
                     Button("Restore all", role: .destructive) {
                         model.changes.restoreAllChangeFiles()
                     }
-                    .disabled(model.changes.changeDiff?.files.isEmpty != false)
+                    .disabled(shownDiff?.files.isEmpty != false)
                 }
-                if let diff = model.changes.changeDiff, !diff.files.isEmpty, model.localHelper.allows(.changeSummary) {
+                if let diff = shownDiff, !diff.files.isEmpty, model.localHelper.allows(.changeSummary) {
                     changeSummary(session, diff: diff)
                 }
                 DiffCommentsBar(model: model, draft: draft, diff: shownDiff, review: review)
@@ -458,7 +462,7 @@ extension MainWindowView {
                     ChangeDiffPlaceholder(state: model.changes.changeDiffState(for: session))
                         .frame(maxWidth: .infinity, minHeight: 90)
                 }
-                if let ignoredPaths = model.changes.changeDiff?.ignoredPaths, !ignoredPaths.isEmpty {
+                if let ignoredPaths = shownDiff?.ignoredPaths, !ignoredPaths.isEmpty {
                     Text("These Git-ignored paths are in the workspace but not in this diff. Verification does not see them, and they will not reach your branch.")
                         .font(.caption2).foregroundStyle(.secondary)
                     Text(ignoredPaths.joined(separator: "\n"))
@@ -466,17 +470,18 @@ extension MainWindowView {
                         .lineLimit(8)
                         .textSelection(.enabled)
                 }
-                if model.changes.changeDiff?.partiallyShownFiles.isEmpty == false {
-                    Toggle("I exported the patch and reviewed the files that are not fully shown above.", isOn: Bindable(model.changes).partiallyShownFilesConfirmed)
+                if shownDiff?.partiallyShownFiles.isEmpty == false {
+                    Toggle("I exported the patch and reviewed the files that are not fully shown above.", isOn: Bindable(model.changes)[partiallyShownFilesConfirmed: session.id])
                         .font(.caption)
                 }
                 HStack {
                     Button("Accept this verified diff") { model.changes.acceptChanges() }
-                        .disabled(!model.changes.verifiedCurrentDiff || model.changes.changeDiff?.files.isEmpty != false || model.changes.awaitingPartiallyShownFilesConfirmation)
-                    TextField("Local branch name", text: Bindable(model.changes).branchName)
+                        .disabled(!model.changes.verifiedCurrentDiff || shownDiff?.files.isEmpty != false || model.changes.awaitingPartiallyShownFilesConfirmation(for: session.id))
+                    TextField("Local branch name", text: Bindable(model.changes)[session.id].branchName)
+                        .id(session.id)
                         .frame(maxWidth: 240)
                     Button("Apply to branch as an uncommitted worktree") { model.changes.applyChangesToBranch() }
-                        .disabled(!model.changes.verifiedCurrentDiff || model.changes.changeDiff?.files.isEmpty != false || model.changes.awaitingPartiallyShownFilesConfirmation || model.changes.branchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(!model.changes.verifiedCurrentDiff || shownDiff?.files.isEmpty != false || model.changes.awaitingPartiallyShownFilesConfirmation(for: session.id) || model.changes[session.id].branchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 Text("Applying checks the source base commit for conflicts and creates an uncommitted isolated worktree. AgentBridge commits, pushes or opens a pull request only when you confirm it below, and never merges.")
                     .font(.caption2).foregroundStyle(.secondary)
@@ -511,7 +516,7 @@ extension MainWindowView {
                 }
                 HStack {
                     Button("Commit, Push and Open PR…") { model.changes.showPullRequestSheet() }
-                        .disabled(model.changes.isOpeningPullRequest || model.hasActiveAutonomousWorkflow)
+                        .disabled(model.changes.isOpeningPullRequest(forSessionOtherThan: session.id) || model.hasActiveAutonomousWorkflow)
                     Text("Shows everything first; nothing leaves this Mac until you confirm.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }

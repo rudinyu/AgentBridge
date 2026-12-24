@@ -20,7 +20,7 @@ final class ChangeDiffRefreshTests: XCTestCase {
 
         try await waitUntil { model.changeDiffLoadsInFlight.isEmpty }
         XCTAssertNil(model.errorMessage)
-        XCTAssertEqual(model.changes.changeDiff?.files.map(\.path), ["new.txt"])
+        XCTAssertEqual(model.changes.changeDiff(for: session.id)?.files.map(\.path), ["new.txt"])
         // The requests made meanwhile were served by one more load, not one each.
         XCTAssertEqual(model.changeDiffLoadCount, loadsBefore + 2)
     }
@@ -35,7 +35,7 @@ final class ChangeDiffRefreshTests: XCTestCase {
         var lease: SessionRunLease? = try service.store.acquireRunLease(for: session.id)
         model.refreshSelectedEvents()
         model.refreshSelectedEvents()
-        try await waitUntil { model.changeDiffLoadCount == loadsBefore + 1 && model.changes.changeDiff == nil }
+        try await waitUntil { model.changeDiffLoadCount == loadsBefore + 1 && model.changes.changeDiff(for: session.id) == nil }
 
         // Before the follow-up load, free the lease (a lease unlocks when
         // released) and change the workspace: the follow-up must show it.
@@ -45,7 +45,7 @@ final class ChangeDiffRefreshTests: XCTestCase {
         try Data("more\n".utf8).write(to: workspace.appendingPathComponent("later.txt"))
         try await waitUntil { model.changeDiffLoadsInFlight.isEmpty }
         XCTAssertEqual(model.changeDiffLoadCount, loadsBefore + 2)
-        XCTAssertEqual(model.changes.changeDiff?.files.map(\.path), ["later.txt", "new.txt"])
+        XCTAssertEqual(model.changes.changeDiff(for: session.id)?.files.map(\.path), ["later.txt", "new.txt"])
         XCTAssertNil(model.errorMessage)
     }
 
@@ -81,8 +81,8 @@ final class ChangeDiffRefreshTests: XCTestCase {
         let (model, session) = try await makeModelWithIsolatedChangesSession()
         model.selectedSessionID = session.id
         model.refreshSelectedEvents()
-        try await waitUntil { model.changeDiffLoadsInFlight.isEmpty && model.changes.changeDiff != nil }
-        let shown = model.changes.changeDiff
+        try await waitUntil { model.changeDiffLoadsInFlight.isEmpty && model.changes.changeDiff(for: session.id) != nil }
+        let shown = model.changes.changeDiff(for: session.id)
         let loadsSoFar = model.changeDiffLoadCount
 
         // Something else, such as a CLI run of this session, holds its lease.
@@ -93,7 +93,7 @@ final class ChangeDiffRefreshTests: XCTestCase {
         try await waitUntil { model.changeDiffLoadsInFlight.isEmpty }
         XCTAssertEqual(model.changeDiffLoadCount, loadsSoFar + 1)
         XCTAssertNil(model.errorMessage)
-        XCTAssertEqual(model.changes.changeDiff, shown)
+        XCTAssertEqual(model.changes.changeDiff(for: session.id), shown)
         withExtendedLifetime(lease) {}
     }
 
@@ -169,7 +169,7 @@ final class ChangeDiffRefreshTests: XCTestCase {
         model.refresh()
         model.selectedSessionID = nil
         try await waitUntil { model.changeDiffLoadsInFlight.isEmpty }
-        model.changes.changeDiff = nil
+        model.changes.clearChangeDiff()
         return (model, session)
     }
 

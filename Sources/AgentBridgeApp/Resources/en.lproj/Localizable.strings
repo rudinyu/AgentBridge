@@ -1875,7 +1875,7 @@
 "Replace" = "Replace";
 "The title, summary and steps already have text. The draft replaces them; nothing is saved until you save the plan." = "The title, summary and steps already have text. The draft replaces them; nothing is saved until you save the plan.";
 "Drafting a change plan with one read-only request…" = "Drafting a change plan with one read-only request…";
-"The drafted plan was for a session that is no longer selected, so it was not filled in." = "The drafted plan was for a session that is no longer selected, so it was not filled in.";
+"The drafted plan is ready. Select its session again to see it in the plan form." = "The drafted plan is ready. Select its session again to see it in the plan form.";
 "Drafting the plan ended." = "Drafting the plan ended.";
 "The draft is in the plan form. Edit it, then save it for review." = "The draft is in the plan form. Edit it, then save it for review.";
 "The draft is ready. Choose whether it replaces the plan fields." = "The draft is ready. Choose whether it replaces the plan fields.";
@@ -1925,6 +1925,7 @@
 "Removed %@ of %@ sessions." = "Removed %@ of %@ sessions.";
 "Sessions left in place because they could not be removed now: %@." = "Sessions left in place because they could not be removed now: %@.";
 "Could not remove %@: %@" = "Could not remove %@: %@";
+"%@ was removed, but its unsent text and comments could not be deleted." = "%@ was removed, but its unsent text and comments could not be deleted.";
 "Remove %@ sessions?" = "Remove %@ sessions?";
 "AgentBridge deletes each removed session's isolated workspace. Their audit events and usage records are kept." = "AgentBridge deletes each removed session's isolated workspace. Their audit events and usage records are kept.";
 "Remove %@ Sessions" = "Remove %@ Sessions";

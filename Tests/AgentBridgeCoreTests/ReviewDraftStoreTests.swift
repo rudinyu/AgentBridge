@@ -163,7 +163,8 @@ final class ReviewDraftStoreTests: XCTestCase {
         let fixture = try await makeFixture()
         let (_, revision) = try save(sampleDraft(), fixture)
         let preview = try await fixture.service.sessionRemovalPreview(sessionID: fixture.session.id)
-        try await fixture.service.removeSession(sessionID: fixture.session.id, reviewed: preview)
+        let outcome = try await fixture.service.removeSession(sessionID: fixture.session.id, reviewed: preview)
+        XCTAssertEqual(outcome, .removed)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.file.path))
         XCTAssertEqual(try save(sampleDraft("late"), fixture, replacing: [revision]).0, .sessionRemoved)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.file.path))
@@ -174,8 +175,21 @@ final class ReviewDraftStoreTests: XCTestCase {
         _ = try save(sampleDraft(), fixture)
         try Data("damaged".utf8).write(to: fixture.file)
         let preview = try await fixture.service.sessionRemovalPreview(sessionID: fixture.session.id)
-        try await fixture.service.removeSession(sessionID: fixture.session.id, reviewed: preview)
+        let outcome = try await fixture.service.removeSession(sessionID: fixture.session.id, reviewed: preview)
+        XCTAssertEqual(outcome, .removed)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.file.path))
+    }
+
+    func testRemovalSucceedsAndSaysSoWhenTheDraftCannotBeDeleted() async throws {
+        let fixture = try await makeFixture()
+        // A folder in place of the file cannot be unlinked.
+        try FileManager.default.createDirectory(at: fixture.file, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let preview = try await fixture.service.sessionRemovalPreview(sessionID: fixture.session.id)
+        let outcome = try await fixture.service.removeSession(sessionID: fixture.session.id, reviewed: preview)
+        XCTAssertEqual(outcome, .removedKeepingUnsentText)
+        XCTAssertEqual(outcome.warning, "The session was removed, but its unsent text and comments could not be deleted.")
+        XCTAssertNil(SessionRemovalOutcome.removed.warning)
+        XCTAssertFalse(try fixture.service.sessions().contains { $0.id == fixture.session.id })
     }
 
     private func permissions(_ url: URL) throws -> Int {

@@ -56,8 +56,8 @@ final class LocalChangePreviewTests: XCTestCase {
         XCTAssertEqual(model.changes.localFileCandidates.map(\.path), ["CHANGELOG.md", "README.md"])
         // A changed file the picker cannot offer is left out of the fix, not forced in.
         try Data([0x00, 0xFF, 0x00]).write(to: workspace.appendingPathComponent("logo.bin"))
-        model.changes.changeDiff = diff
-        model.changes.verificationResult = VerificationResult(
+        model.changes.showChangeDiff(diff, for: session.id)
+        model.changes[session.id].verificationResult = VerificationResult(
             command: VerificationCommand(executablePath: "/bin/false", arguments: [], workingDirectoryPath: session.workspacePath),
             exitCode: 1,
             durationSeconds: 0.1,

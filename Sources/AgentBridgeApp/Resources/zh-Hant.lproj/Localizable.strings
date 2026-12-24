@@ -1875,7 +1875,7 @@
 "Replace" = "取代";
 "The title, summary and steps already have text. The draft replaces them; nothing is saved until you save the plan." = "標題、摘要或步驟已有內容，草稿會取代它們；在你儲存計畫之前，不會儲存任何內容。";
 "Drafting a change plan with one read-only request…" = "正在以一次唯讀請求草擬變更計畫…";
-"The drafted plan was for a session that is no longer selected, so it was not filled in." = "草擬的計畫屬於目前未選取的工作階段，因此未填入。";
+"The drafted plan is ready. Select its session again to see it in the plan form." = "計畫草稿已就緒。重新選取該工作階段，即可在計畫表單中查看。";
 "Drafting the plan ended." = "計畫草擬已結束。";
 "The draft is in the plan form. Edit it, then save it for review." = "草稿已填入計畫表單。請視需要編輯，再儲存供檢視。";
 "The draft is ready. Choose whether it replaces the plan fields." = "草稿已完成。請選擇是否用它取代計畫欄位。";
@@ -1925,6 +1925,7 @@
 "Removed %@ of %@ sessions." = "已移除 %@ 個工作階段（共 %@ 個）。";
 "Sessions left in place because they could not be removed now: %@." = "目前無法移除而保留未動的工作階段：%@ 個。";
 "Could not remove %@: %@" = "無法移除 %@：%@";
+"%@ was removed, but its unsent text and comments could not be deleted." = "%@ 已移除，但無法刪除其未送出的文字與留言。";
 "Remove %@ sessions?" = "要移除 %@ 個工作階段嗎？";
 "AgentBridge deletes each removed session's isolated workspace. Their audit events and usage records are kept." = "AgentBridge 會刪除每個被移除工作階段的隔離工作區。它們的稽核事件與用量紀錄會保留。";
 "Remove %@ Sessions" = "移除 %@ 個工作階段";

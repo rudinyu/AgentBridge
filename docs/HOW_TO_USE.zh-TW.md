@@ -183,7 +183,7 @@ Local 是下方訂閱模式限制的例外：Local 工作階段可在訂閱或 C
 
 預設的存取模式是原生互動終端。若要隔離修改，請在「新工作階段存取模式」選「隔離變更」，並在訂閱模式建立新工作階段。它會依來源 Repository 已提交的 `HEAD` 建立新工作區；來源未提交檔案不會複製。原生互動 TUI 是獨立模式。
 
-在 **Changes** 填入計畫標題、摘要和步驟，保存後先完整檢視。若想從草稿開始，可在 **要變更什麼？** 描述變更並按 **草擬計畫**：AgentBridge 會向此工作階段的供應商送出一次實際的唯讀請求，供應商可讀取工作區但不能修改，並以回覆填入標題、摘要和步驟。若這些欄位已有內容，取代前會先詢問；草擬期間可取消。草稿不會被儲存、核准或執行，也不會開啟共享記憶；編輯後照常儲存即可。每個工作階段都有自己的 **要變更什麼？** 文字，會保存在這台 Mac 上，直到你清除它或移除工作階段。這次請求與其他執行一樣計入。CLI 可用 `changes draft SESSION-ID < request.txt` 印出草稿（`--json` 輸出 JSON）而不儲存；再把要保留的內容交給 `changes plan`。除非勾選 **在變更執行中包含共享記憶**（或對 `changes plan` 加上 `--with-memory`），變更執行不會看到共享記憶；核准涵蓋當下的記憶，記憶變更後請重新核准。可先調整計畫，確認符合預期後再按 **Approve reviewed plan**；只有核准後 **Run approved changes** 才能執行。Provider 只會在隔離工作階段工作區寫檔。Codex 變更使用非互動 `codex exec`：AgentBridge 不會啟用自動核准，也無法在執行途中顯示核准提示。需要超出 sandbox 權限的命令會失敗停止；請將工作限制在已核准計畫和隔離工作區內。CLI 流程如下：
+在 **Changes** 填入計畫標題、摘要和步驟，保存後先完整檢視。若想從草稿開始，可在 **要變更什麼？** 描述變更並按 **草擬計畫**：AgentBridge 會向此工作階段的供應商送出一次實際的唯讀請求，供應商可讀取工作區但不能修改，並以回覆填入標題、摘要和步驟。若這些欄位已有內容，取代前會先詢問；草擬期間可取消。若期間切換到其他工作階段，草稿會等你回來時再提供。草稿不會被儲存、核准或執行，也不會開啟共享記憶；編輯後照常儲存即可。每個工作階段都有自己的 **要變更什麼？** 文字，會保存在這台 Mac 上，直到你清除它或移除工作階段。這次請求與其他執行一樣計入。CLI 可用 `changes draft SESSION-ID < request.txt` 印出草稿（`--json` 輸出 JSON）而不儲存；再把要保留的內容交給 `changes plan`。除非勾選 **在變更執行中包含共享記憶**（或對 `changes plan` 加上 `--with-memory`），變更執行不會看到共享記憶；核准涵蓋當下的記憶，記憶變更後請重新核准。可先調整計畫，確認符合預期後再按 **Approve reviewed plan**；只有核准後 **Run approved changes** 才能執行。Provider 只會在隔離工作階段工作區寫檔。Codex 變更使用非互動 `codex exec`：AgentBridge 不會啟用自動核准，也無法在執行途中顯示核准提示。需要超出 sandbox 權限的命令會失敗停止；請將工作限制在已核准計畫和隔離工作區內。CLI 流程如下：
 
 ```sh
 CLI=build/swiftpm/debug/agentbridge
@@ -207,7 +207,7 @@ printf '%s' '依核准計畫完成修改。' | \
 
 留言、未完成的留言、**要變更什麼？** 的文字，以及未送出的訊息或 **執行要求** 都儲存在這台 Mac 上，每個工作階段一個私有檔案，位於 `~/Library/Application Support/AgentBridge/review-drafts/`，直到你送出或刪除它們，或移除工作階段。它們不在工作區資料夾、稽核事件或共享記憶中，開啟 App 也絕不會送出它們。若兩個視窗修改同一個工作階段的文字，後者會停止儲存並詢問要保留哪個版本。
 
-檢視畫面也會列出工作區中被 Git 忽略的路徑；驗證看不到它們，它們也不在 patch 內，不會進入你的分支。**Verify** 在由基準提交加上 patch 建立的拋棄式副本中執行，並位於 macOS 沙箱內：家目錄遭封鎖，但可使用網路，因此建置不含快取，而會自行啟動沙箱的指令碼須在設定 `AGENTBRIDGE_VERIFICATION_SANDBOX` 時關閉該功能。只有按下後才會執行 `.codex/ci.sh`，且會拒絕與固定提交版本不同的指令碼；請還原它，或以已核准的自訂驗證執行。自訂驗證需先明確核准，並以 executable 和分開的 argv 傳入；AgentBridge 不會組合 shell 命令。結果顯示 executable、參數、工作目錄、退出代碼、耗時及遮蔽後的 stdout/stderr。接受與套用只適用於已成功驗證的目前完整 diff。套用時須輸入本機 branch 名稱；AgentBridge 先檢查來源 Repository 仍有此工作階段的 base commit，再從該提交建立未提交 worktree；即使來源之後已前進也可以套用。AgentBridge 不會自行 commit、push 或 merge；唯一會 commit 與 push 的方式是下方經確認的拉取要求動作，且絕不 merge。
+檢視畫面也會列出工作區中被 Git 忽略的路徑；驗證看不到它們，它們也不在 patch 內，不會進入你的分支。**Verify** 在由基準提交加上 patch 建立的拋棄式副本中執行，並位於 macOS 沙箱內：家目錄遭封鎖，但可使用網路，因此建置不含快取，而會自行啟動沙箱的指令碼須在設定 `AGENTBRIDGE_VERIFICATION_SANDBOX` 時關閉該功能。只有按下後才會執行 `.codex/ci.sh`，且會拒絕與固定提交版本不同的指令碼；請還原它，或以已核准的自訂驗證執行。自訂驗證需先明確核准，並以 executable 和分開的 argv 傳入；AgentBridge 不會組合 shell 命令。每個工作階段都有自己的自訂驗證欄位和分支名稱，保留到你結束 App 為止。結果顯示 executable、參數、工作目錄、退出代碼、耗時及遮蔽後的 stdout/stderr。接受與套用只適用於已成功驗證的目前完整 diff。套用時須輸入本機 branch 名稱；AgentBridge 先檢查來源 Repository 仍有此工作階段的 base commit，再從該提交建立未提交 worktree；即使來源之後已前進也可以套用。AgentBridge 不會自行 commit、push 或 merge；唯一會 commit 與 push 的方式是下方經確認的拉取要求動作，且絕不 merge。
 
 **Activity** 時間軸呈現排序後、已遮蔽的稽核事件，包括可取得的進度、計畫核准、取消、錯誤、diff 變化與驗證結果。只有官方 CLI 實際回報的 provider 輸出才會顯示。**Parallel task board** 列出所有工作階段實際啟動的操作、狀態、核准、進度、取消及 diff／驗證參照。App、CLI 與自主流程合計最多同時進行三個供應商執行（唯讀、變更與驗證執行），第四個會被拒絕，直到有一個結束；檢視差異、核准計畫、接受變更等操作不受此上限阻擋；共用的程序鎖也會阻止同一工作階段重複執行。請在對應任務按 **Cancel this session**。
 

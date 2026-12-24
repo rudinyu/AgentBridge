@@ -181,15 +181,18 @@ extension MainWindowView {
                                     handoffDraftWithLocalModel(source)
                                 }
                                 Text("What is done? (optional)").font(.caption.weight(.semibold))
-                                TextEditor(text: $model.continuationDoneSummary)
+                                TextEditor(text: $model[continuation: session.id].done)
+                                    .id(session.id)
                                     .font(.system(.caption, design: .monospaced))
                                     .frame(minHeight: 42, maxHeight: 72)
                                 Text("What should happen next? (optional)").font(.caption.weight(.semibold))
-                                TextEditor(text: $model.continuationNextStep)
+                                TextEditor(text: $model[continuation: session.id].next)
+                                    .id(session.id)
                                     .font(.system(.caption, design: .monospaced))
                                     .frame(minHeight: 42, maxHeight: 72)
                                 Text("Suggested next prompt (optional; never sent automatically)").font(.caption.weight(.semibold))
-                                TextEditor(text: $model.continuationSuggestedPrompt)
+                                TextEditor(text: $model[continuation: session.id].prompt)
+                                    .id(session.id)
                                     .font(.system(.caption, design: .monospaced))
                                     .frame(minHeight: 64, maxHeight: 120)
                             }
@@ -541,7 +544,8 @@ extension MainWindowView {
                 .font(.caption2).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             LocalHelperPreviewDisclosure(model: model, task: .handoffSummary, session: source)
-            LocalHelperNotes(model: model, task: .handoffSummary)
+                .id(source.id)
+            LocalHelperNotes(model: model, task: .handoffSummary, sessionID: source.id)
         }
         .alert(
             model.localized("Replace the handoff details with the local model's draft?"),
