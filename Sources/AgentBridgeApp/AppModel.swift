@@ -825,7 +825,7 @@ final class AppModel {
             status = provider == .codex && previous.usageMode == .api
                 ? "Switched to Codex and saved official CLI subscription mode."
                 : "The default assistant for new sessions was saved."
-            usage.loadedUsageControlsScopeKey = nil
+            usage.discardUsageControls()
             refresh(forceUsageStatistics: true)
             if let anchor = selectedSession {
                 selectOrCreateSession(for: provider, anchoredTo: anchor, onCompletion: onSessionSwitch)
@@ -2173,7 +2173,7 @@ final class AppModel {
             selectedProfileIDs[provider] = profileID
             terminal.providerUsageReport = nil
             accountProfiles[provider] = try service.accountProfiles(provider: provider)
-            usage.loadedUsageControlsScopeKey = nil
+            usage.discardUsageControls()
             refresh(forceUsageStatistics: true)
             if let anchor { selectOrCreateSession(for: provider, anchoredTo: anchor) }
             else { status = provider == .local ? localized("Local memory account selected.") : localized("Official CLI account selected.") }
@@ -2200,7 +2200,7 @@ final class AppModel {
             selectedProfileIDs[provider] = profile.id
             terminal.providerUsageReport = nil
             accountProfiles[provider] = try service.accountProfiles(provider: provider)
-            usage.loadedUsageControlsScopeKey = nil
+            usage.discardUsageControls()
             refresh(forceUsageStatistics: true)
             authStatus.removeValue(forKey: profile.id)
             if let anchor { selectOrCreateSession(for: provider, anchoredTo: anchor) }

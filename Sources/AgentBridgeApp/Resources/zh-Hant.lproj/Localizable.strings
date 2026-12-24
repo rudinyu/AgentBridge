@@ -2294,3 +2294,6 @@
 "Review Draft…" = "檢視草稿…";
 "The local model's draft is ready. Your text stays until you choose whether to replace it." = "本機模型的草稿已就緒。在你決定是否取代之前，你的文字會保留。";
 "You kept your text, so the local model's draft was discarded." = "你保留了自己的文字，因此本機模型的草稿已捨棄。";
+"The limits of this account could not be loaded, so they are not shown and cannot be changed. They appear here once they can be read." = "無法載入此帳戶的上限，因此不顯示，也不能更改。能讀取時會在這裡顯示。";
+"The limits of this account are not loaded, so nothing was saved. Try again once they load." = "此帳戶的上限尚未載入，因此沒有儲存任何內容。請在載入後再試一次。";
+"The local API budget of this account could not be read, so its limit and spending are not shown." = "無法讀取此帳戶的本機 API 預算，因此不顯示其上限與花費。";

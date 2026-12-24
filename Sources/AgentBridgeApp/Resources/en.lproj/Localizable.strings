@@ -2294,3 +2294,6 @@
 "Review Draft…" = "Review Draft…";
 "The local model's draft is ready. Your text stays until you choose whether to replace it." = "The local model's draft is ready. Your text stays until you choose whether to replace it.";
 "You kept your text, so the local model's draft was discarded." = "You kept your text, so the local model's draft was discarded.";
+"The limits of this account could not be loaded, so they are not shown and cannot be changed. They appear here once they can be read." = "The limits of this account could not be loaded, so they are not shown and cannot be changed. They appear here once they can be read.";
+"The limits of this account are not loaded, so nothing was saved. Try again once they load." = "The limits of this account are not loaded, so nothing was saved. Try again once they load.";
+"The local API budget of this account could not be read, so its limit and spending are not shown." = "The local API budget of this account could not be read, so its limit and spending are not shown.";

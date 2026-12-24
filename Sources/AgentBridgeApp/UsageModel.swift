@@ -10,23 +10,20 @@ import UserNotifications
 @Observable
 final class UsageModel {
     var localModelUsageStatistics: UsageStatisticsSnapshot?
-    var budgetSnapshot: BudgetSnapshot?
-    var apiCostSnapshot: APICostControlSnapshot?
     var usageStatistics: UsageStatisticsSnapshot?
-    var usageControls = UsageControlSettings()
-    var apiMonthlyLimitInput = ""
-    var apiDailyLimitInput = ""
-    var apiSessionLimitInput = ""
-    var usageControlStatus = ""
-    var usageAlerts: [String] = []
-    var apiReconciliationCandidates: [APIReconciliationCandidate] = []
+    private var controlsForm: ControlsForm?
+    private var controlsStatus: (accountID: UUID?, text: String) = (nil, "")
+    private var apiUsage: APIUsage?
     var apiReconciliationSessionID: UUID?
     var apiReconciliationActualUSD = ""
     var apiReconciliationConfirmed = false
     /// The status the view shows in a calm color; any other status is a prompt or an error.
     static let reconciliationSettledMessage = "Cost settled manually."
     var apiReconciliationStatus = ""
-    @ObservationIgnored var loadedUsageControlsScopeKey: String?
+    /// Asks macOS for permission to notify. Tests replace it to answer without a prompt.
+    @ObservationIgnored var requestNotificationPermission: (@escaping @Sendable (Bool, Error?) -> Void) -> Void = {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound], completionHandler: $0)
+    }
     @ObservationIgnored private var refreshedUsageStatisticsScopeKey: String?
     @ObservationIgnored private var lastUsageStatisticsRefresh: Date?
     /// Why the last read failed. It is given again until the next read is due, as
@@ -35,15 +32,92 @@ final class UsageModel {
     @ObservationIgnored private var localModelUsageFailure: Error?
     @ObservationIgnored private var refreshedLocalModelUsageScopeKey: String?
     @ObservationIgnored private var lastLocalModelUsageRefresh: Date?
-    @ObservationIgnored private var refreshedAPIReconciliationScopeKey: String?
     @ObservationIgnored private var lastAPIReconciliationRefresh: Date?
+
+    /// The settings stored for one account, and the edits of them not saved yet.
+    private struct ControlsForm {
+        let accountID: UUID
+        var saved: UsageControlSettings
+        var controls: UsageControlSettings
+        var monthlyLimitInput: String
+        var dailyLimitInput: String
+        var sessionLimitInput: String
+        var alerts: [String] = []
+
+        init(accountID: UUID, saved: UsageControlSettings) {
+            func text(_ limit: Double?) -> String { limit.map { String(format: "%.2f", $0) } ?? "" }
+            self.accountID = accountID
+            self.saved = saved
+            controls = saved
+            monthlyLimitInput = text(saved.apiMonthlyLimitUSD)
+            dailyLimitInput = text(saved.apiDailyLimitUSD)
+            sessionLimitInput = text(saved.apiSessionLimitUSD)
+        }
+    }
+
+    /// What was last read about one account's Claude API use.
+    private struct APIUsage {
+        let accountID: UUID
+        /// Without a budget, whether there is no limit or it could not be read.
+        var budgetWasRead = false
+        var budget: BudgetSnapshot?
+        var costSessionID: UUID?
+        var costs: APICostControlSnapshot?
+        var candidates: [APIReconciliationCandidate] = []
+    }
+
+    private var selectedAccountID: UUID? { app.selectedProfileIDs[app.settings.defaultProvider] }
+
+    /// The form, if it is the selected account's. Everything about the limits
+    /// goes through it, so another account's are never shown or saved.
+    private var selectedForm: ControlsForm? {
+        get { controlsForm?.accountID == selectedAccountID ? controlsForm : nil }
+        set { if selectedForm != nil { controlsForm = newValue } }
+    }
+
+    /// "Not loaded" is not "no limits": nothing can be edited or saved then.
+    var usageControlsAreLoaded: Bool { selectedForm != nil }
+
+    var usageControls: UsageControlSettings {
+        get { selectedForm?.controls ?? UsageControlSettings() }
+        set { selectedForm?.controls = newValue }
+    }
+    var apiMonthlyLimitInput: String {
+        get { selectedForm?.monthlyLimitInput ?? "" }
+        set { selectedForm?.monthlyLimitInput = newValue }
+    }
+    var apiDailyLimitInput: String {
+        get { selectedForm?.dailyLimitInput ?? "" }
+        set { selectedForm?.dailyLimitInput = newValue }
+    }
+    var apiSessionLimitInput: String {
+        get { selectedForm?.sessionLimitInput ?? "" }
+        set { selectedForm?.sessionLimitInput = newValue }
+    }
+    var usageAlerts: [String] { selectedForm?.alerts ?? [] }
+    private(set) var usageControlStatus: String {
+        get { controlsStatus.accountID == selectedAccountID ? controlsStatus.text : "" }
+        set { controlsStatus = (selectedAccountID, newValue) }
+    }
+
+    private var selectedAPIUsage: APIUsage? {
+        apiUsage?.accountID == app.selectedProfileIDs[.claude] ? apiUsage : nil
+    }
+    var budgetSnapshot: BudgetSnapshot? { selectedAPIUsage?.budget }
+    var budgetWasRead: Bool { selectedAPIUsage?.budgetWasRead ?? false }
+    var apiCostSnapshot: APICostControlSnapshot? {
+        selectedAPIUsage?.costSessionID == app.selectedSessionID ? selectedAPIUsage?.costs : nil
+    }
+    var apiReconciliationCandidates: [APIReconciliationCandidate] { selectedAPIUsage?.candidates ?? [] }
 
     /// Reloads usage controls, ledgers, reconciliation candidates and run
     /// statistics for the selected account; called from `AppModel.refresh`.
     func refresh(service: BridgeService, force forceUsageStatistics: Bool) {
         refreshUsageControlsIfNeeded(service: service)
-        app.reading(.apiUsage) { try refreshAPIUsage(service: service, force: forceUsageStatistics) }
+        app.setupWizard.loadUsageControlsIfNeeded()
+        // The statistics come first, as the API thresholds are checked against them.
         refreshStatistics(service: service, force: forceUsageStatistics)
+        app.reading(.apiUsage) { try refreshAPIUsage(service: service, force: forceUsageStatistics) }
     }
 
     /// Reloads the run and token statistics, and reports a failure of either.
@@ -53,27 +127,33 @@ final class UsageModel {
     }
 
     private func refreshAPIUsage(service: BridgeService, force: Bool) throws {
-        guard app.settings.defaultProvider == .claude, let profileID = app.selectedProfileIDs[.claude] else {
-            budgetSnapshot = nil
-            apiCostSnapshot = nil
-            apiReconciliationCandidates = []
+        let accountID = app.settings.defaultProvider == .claude ? app.selectedProfileIDs[.claude] : nil
+        if apiUsage?.accountID != accountID {
+            apiUsage = accountID.map { APIUsage(accountID: $0) }
             apiReconciliationSessionID = nil
-            return
+            apiReconciliationActualUSD = ""
+            apiReconciliationConfirmed = false
+            apiReconciliationStatus = ""
+            lastAPIReconciliationRefresh = nil
         }
+        guard let accountID else { return }
+        apiUsage?.budgetWasRead = false
         do {
-            budgetSnapshot = try service.budgetSnapshot(profileID: profileID)
+            apiUsage?.budget = try service.budgetSnapshot(profileID: accountID)
         } catch UsageControlError.apiMonthlyLimitRequired {
-            budgetSnapshot = nil
+            apiUsage?.budget = nil
         }
+        apiUsage?.budgetWasRead = true
         if let session = app.selectedSession,
            session.provider == .claude,
-           (session.accountProfileID ?? AccountProfile.defaultID(for: .claude)) == profileID {
-            apiCostSnapshot = try service.apiCostControlSnapshot(profileID: profileID, sessionID: session.id)
+           (session.accountProfileID ?? AccountProfile.defaultID(for: .claude)) == accountID {
+            apiUsage?.costs = try service.apiCostControlSnapshot(profileID: accountID, sessionID: session.id)
+            apiUsage?.costSessionID = session.id
         } else {
-            apiCostSnapshot = nil
+            apiUsage?.costs = nil
         }
-        try refreshAPIReconciliationCandidatesIfNeeded(service: service, profileID: profileID, force: force)
-        if app.settings.usageMode == .api { evaluateAPIBudgetThresholds() }
+        try refreshAPIReconciliationCandidatesIfNeeded(service: service, profileID: accountID, force: force)
+        if app.settings.usageMode == .api { evaluateAPIBudgetThresholds(accountID: accountID) }
     }
 
     private var localUsageProfileID: UUID? {
@@ -91,19 +171,17 @@ final class UsageModel {
 
     private func refreshUsageControlsIfNeeded(service: BridgeService) {
         let provider = app.settings.defaultProvider
-        guard let profileID = app.selectedProfileIDs[provider] else { return }
-        let key = "\(provider.rawValue):\(profileID.uuidString.lowercased())"
+        guard let accountID = selectedAccountID else { return }
         app.reading(.usageControls) {
-            guard loadedUsageControlsScopeKey != key else { return }
-            usageControls = try service.usageControlSettings(provider: provider, profileID: profileID)
-            apiMonthlyLimitInput = usageControls.apiMonthlyLimitUSD.map { String(format: "%.2f", $0) } ?? ""
-            apiDailyLimitInput = usageControls.apiDailyLimitUSD.map { String(format: "%.2f", $0) } ?? ""
-            apiSessionLimitInput = usageControls.apiSessionLimitUSD.map { String(format: "%.2f", $0) } ?? ""
-            usageAlerts = []
+            guard !usageControlsAreLoaded else { return }
+            let saved = try service.usageControlSettings(provider: provider, profileID: accountID)
+            controlsForm = ControlsForm(accountID: accountID, saved: saved)
             usageControlStatus = ""
-            loadedUsageControlsScopeKey = key
         }
     }
+
+    /// Drops the form, so that the next refresh reads the stored settings again.
+    func discardUsageControls() { controlsForm = nil }
 
     func refreshUsageStatisticsIfNeeded(service: BridgeService, force: Bool) throws {
         let provider = app.settings.defaultProvider
@@ -170,26 +248,20 @@ final class UsageModel {
         profileID: UUID,
         force: Bool
     ) throws {
-        let scopeKey = profileID.uuidString.lowercased()
-        if refreshedAPIReconciliationScopeKey != scopeKey {
-            apiReconciliationSessionID = nil
-            apiReconciliationActualUSD = ""
-            apiReconciliationConfirmed = false
-            apiReconciliationStatus = ""
-            refreshedAPIReconciliationScopeKey = scopeKey
-            lastAPIReconciliationRefresh = nil
-        }
         let now = Date()
         if !force, let lastAPIReconciliationRefresh,
            now.timeIntervalSince(lastAPIReconciliationRefresh) < 30 {
             return
         }
-        apiReconciliationCandidates = try service.unresolvedAPICalls(profileID: profileID)
+        apiUsage?.candidates = try service.unresolvedAPICalls(profileID: profileID)
         if !apiReconciliationCandidates.contains(where: { $0.session.id == apiReconciliationSessionID }) {
             apiReconciliationSessionID = apiReconciliationCandidates.first?.session.id
         }
         lastAPIReconciliationRefresh = now
     }
+
+    /// The status after an attempt to change limits that are not loaded.
+    static let controlsNotLoadedMessage = "The limits of this account are not loaded, so nothing was saved. Try again once they load."
 
     func updateUsageControls(_ update: (inout UsageControlSettings) -> Void) {
         update(&usageControls)
@@ -200,7 +272,11 @@ final class UsageModel {
             usageControlStatus = "The currently selected account settings could not be found."
             return
         }
-        var updated = usageControls
+        guard let form = selectedForm, form.accountID == profile.id else {
+            usageControlStatus = Self.controlsNotLoadedMessage
+            return
+        }
+        var updated = form.controls
         if profile.provider == .claude, profile.id != AccountProfile.defaultID(for: .claude) {
             let rawLimit = apiMonthlyLimitInput.trimmingCharacters(in: .whitespacesAndNewlines)
             if rawLimit.isEmpty {
@@ -224,10 +300,9 @@ final class UsageModel {
         if profile.provider != .claude { updated.apiMonthlyLimitUSD = nil }
         do {
             try service.saveUsageControlSettings(updated, provider: profile.provider, profileID: profile.id)
-            usageControls = updated
-            apiMonthlyLimitInput = updated.apiMonthlyLimitUSD.map { String(format: "%.2f", $0) } ?? ""
-            apiDailyLimitInput = updated.apiDailyLimitUSD.map { String(format: "%.2f", $0) } ?? ""
-            apiSessionLimitInput = updated.apiSessionLimitUSD.map { String(format: "%.2f", $0) } ?? ""
+            var saved = ControlsForm(accountID: profile.id, saved: updated)
+            saved.alerts = form.alerts
+            controlsForm = saved
             usageControlStatus = "Local usage controls were saved."
             app.refresh(forceUsageStatistics: true)
         } catch {
@@ -297,81 +372,111 @@ final class UsageModel {
     }
 
     func setMacOSUsageNotificationsEnabled(_ enabled: Bool) {
-        guard let service = app.service, let profile = app.selectedAccountProfile else { return }
-        if !enabled {
-            var updated = usageControls
-            updated.macOSNotificationsEnabled = false
-            persistUsageControls(updated, service: service, profile: profile)
+        guard let profile = app.selectedAccountProfile else { return }
+        guard selectedForm?.accountID == profile.id else {
+            usageControlStatus = Self.controlsNotLoadedMessage
             return
         }
-        let requestedSettings = usageControls
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { [weak self] granted, error in
+        guard enabled else { return storeNotificationChoice(false, for: profile) }
+        requestNotificationPermission { [weak self] granted, error in
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                var updated = self.app.selectedAccountProfile?.id == profile.id ? self.usageControls : requestedSettings
-                updated.macOSNotificationsEnabled = granted
-                self.persistUsageControls(updated, service: service, profile: profile)
-                if let error {
-                    self.usageControlStatus = "Could not enable macOS notifications: \(error.localizedDescription)"
-                } else if !granted {
-                    self.usageControlStatus = "macOS notification permission was not granted. Alerts will still appear in the app."
-                }
+                self?.storeNotificationChoice(granted, for: profile, permissionError: error, refused: !granted)
             }
         }
     }
 
+    /// The answer about permission can arrive after another account was selected,
+    /// whose status is then left alone.
+    private func storeNotificationChoice(_ enabled: Bool, for profile: AccountProfile, permissionError: Error? = nil, refused: Bool = false) {
+        var status = enabled
+            ? "macOS threshold notifications are enabled. Alerts will also remain in the app."
+            : "macOS notifications are disabled. Threshold alerts will still remain in the app."
+        do {
+            try updateStoredUsageControls(for: profile) { $0.macOSNotificationsEnabled = enabled }
+        } catch {
+            status = error.localizedDescription
+        }
+        if let permissionError {
+            status = "Could not enable macOS notifications: \(permissionError.localizedDescription)"
+        } else if refused {
+            status = "macOS notification permission was not granted. Alerts will still appear in the app."
+        }
+        if selectedAccountID == profile.id { usageControlStatus = status }
+    }
+
+    /// Changes only what `change` does in the account's stored settings. Edits in
+    /// the form that are not saved yet stay there, unsaved.
+    /// `change` runs on both, so it must do the same each time.
+    func updateStoredUsageControls(for profile: AccountProfile, _ change: (inout UsageControlSettings) -> Void) throws {
+        guard let service = app.service else { return }
+        var stored = try service.usageControlSettings(provider: profile.provider, profileID: profile.id)
+        change(&stored)
+        try service.saveUsageControlSettings(stored, provider: profile.provider, profileID: profile.id)
+        guard var form = controlsForm, form.accountID == profile.id else { return }
+        form.saved = stored
+        change(&form.controls)
+        controlsForm = form
+    }
+
+    /// Thresholds are checked against what is stored, not against unsaved edits.
+    private func savedUsageControls(for accountID: UUID) -> UsageControlSettings? {
+        selectedForm?.accountID == accountID ? selectedForm?.saved : nil
+    }
+
     private func evaluateSubscriptionThresholds(snapshot: UsageStatisticsSnapshot) {
+        guard let limits = savedUsageControls(for: snapshot.accountProfileID) else { return }
         let profileKey = "\(snapshot.provider.rawValue):\(snapshot.accountProfileID.uuidString.lowercased())"
         evaluateThreshold(
             title: "Local Runs in the Last 5 Hours",
             used: snapshot.subscriptionFiveHourRuns,
-            limit: usageControls.subscriptionFiveHourRunLimit,
+            limit: limits.subscriptionFiveHourRunLimit,
             key: "\(profileKey):subscription-5h:\(usageAlertPeriodID(duration: 5 * 60 * 60, at: snapshot.generatedAt))"
         )
         evaluateThreshold(
             title: "Local Runs in the Last 24 Hours",
             used: snapshot.subscriptionDailyRuns,
-            limit: usageControls.subscriptionDailyRunLimit,
+            limit: limits.subscriptionDailyRunLimit,
             key: "\(profileKey):subscription-24h:\(usageAlertPeriodID(duration: 24 * 60 * 60, at: snapshot.generatedAt))"
         )
         evaluateThreshold(
             title: "Local Runs in the Last 7 Days",
             used: snapshot.subscriptionSevenDayRuns,
-            limit: usageControls.subscriptionWeeklyRunLimit,
+            limit: limits.subscriptionWeeklyRunLimit,
             key: "\(profileKey):subscription-7d:\(usageAlertPeriodID(duration: 7 * 24 * 60 * 60, at: snapshot.generatedAt))"
         )
         evaluateThreshold(
             title: "Local Runs in the Current Session",
             used: snapshot.subscriptionSessionRuns,
-            limit: usageControls.subscriptionSessionRunLimit,
+            limit: limits.subscriptionSessionRunLimit,
             key: "\(profileKey):subscription-session:\(app.selectedSessionID?.uuidString ?? "none")"
         )
     }
 
     private func evaluateTokenThresholds(snapshot: UsageStatisticsSnapshot) {
+        guard let limits = savedUsageControls(for: snapshot.accountProfileID) else { return }
         let profileKey = "\(snapshot.provider.rawValue):\(snapshot.accountProfileID.uuidString.lowercased())"
         evaluateThreshold(
             title: "Tokens in the Last 5 Hours",
             used: snapshot.fiveHourTokens.totalTokens,
-            limit: usageControls.fiveHourTokenLimit,
+            limit: limits.fiveHourTokenLimit,
             key: "\(profileKey):tokens-5h:\(usageAlertPeriodID(duration: 5 * 60 * 60, at: snapshot.generatedAt))"
         )
         evaluateThreshold(
             title: "Tokens in the Last 24 Hours",
             used: snapshot.dailyTokens.totalTokens,
-            limit: usageControls.dailyTokenLimit,
+            limit: limits.dailyTokenLimit,
             key: "\(profileKey):tokens-24h:\(usageAlertPeriodID(duration: 24 * 60 * 60, at: snapshot.generatedAt))"
         )
         evaluateThreshold(
             title: "Tokens in the Last 7 Days",
             used: snapshot.sevenDayTokens.totalTokens,
-            limit: usageControls.weeklyTokenLimit,
+            limit: limits.weeklyTokenLimit,
             key: "\(profileKey):tokens-7d:\(usageAlertPeriodID(duration: 7 * 24 * 60 * 60, at: snapshot.generatedAt))"
         )
         evaluateThreshold(
             title: "Tokens in the Current Session",
             used: snapshot.sessionTokens.totalTokens,
-            limit: usageControls.sessionTokenLimit,
+            limit: limits.sessionTokenLimit,
             key: "\(profileKey):tokens-session:\(app.selectedSessionID?.uuidString ?? "none")"
         )
     }
@@ -380,11 +485,10 @@ final class UsageModel {
         Int64(floor(date.timeIntervalSince1970 / duration))
     }
 
-    private func evaluateAPIBudgetThresholds() {
-        guard let budgetSnapshot else { return }
+    private func evaluateAPIBudgetThresholds(accountID profileID: UUID) {
+        guard let budgetSnapshot, let limits = savedUsageControls(for: profileID) else { return }
         let consumed = budgetSnapshot.usedUSD + budgetSnapshot.reservedUSD
         let ratio = consumed / budgetSnapshot.monthlyLimitUSD
-        let profileID = app.selectedProfileIDs[.claude] ?? AccountProfile.defaultID(for: .claude)
         for threshold in [50, 75, 90, 100] {
             let key = "api:\(profileID.uuidString.lowercased()):\(budgetSnapshot.month):\(threshold)"
             if ratio >= Double(threshold) / 100 {
@@ -398,13 +502,13 @@ final class UsageModel {
             evaluateThreshold(
                 title: "Claude API Runs in the Last 24 Hours",
                 used: activity.apiDailyRuns,
-                limit: usageControls.apiDailyRunLimit,
+                limit: limits.apiDailyRunLimit,
                 key: "api-count-24h:\(profileID.uuidString.lowercased()):\(ISO8601DateFormatter().string(from: Date()).prefix(10))"
             )
             evaluateThreshold(
                 title: "Claude API Runs in the Current Session",
                 used: activity.apiSessionRuns,
-                limit: usageControls.apiSessionRunLimit,
+                limit: limits.apiSessionRunLimit,
                 key: "api-count-session:\(profileID.uuidString.lowercased()):\(app.selectedSessionID?.uuidString ?? "none")"
             )
         }
@@ -413,13 +517,13 @@ final class UsageModel {
             evaluateDollarThreshold(
                 title: "Claude API UTC Daily USD Limit",
                 used: costs.dailyUsedUSD + costs.dailyReservedUSD,
-                limit: usageControls.apiDailyLimitUSD,
+                limit: limits.apiDailyLimitUSD,
                 key: "api-usd-day:\(profileID.uuidString.lowercased()):\(day)"
             )
             evaluateDollarThreshold(
                 title: "Claude API Session USD Limit",
                 used: costs.sessionUsedUSD + costs.sessionReservedUSD,
-                limit: usageControls.apiSessionLimitUSD,
+                limit: limits.apiSessionLimitUSD,
                 key: "api-usd-session:\(profileID.uuidString.lowercased()):\(app.selectedSessionID?.uuidString ?? "none")"
             )
         }
@@ -449,16 +553,23 @@ final class UsageModel {
     }
 
     private func recordUsageAlert(key: String, message: String) {
-        if !usageAlerts.contains(message) {
-            usageAlerts.insert(message, at: 0)
-            usageAlerts = Array(usageAlerts.prefix(5))
+        guard let form = selectedForm, let profile = app.selectedAccountProfile, profile.id == form.accountID else { return }
+        if !form.alerts.contains(message) {
+            selectedForm?.alerts = Array(([message] + form.alerts).prefix(5))
         }
-        guard usageControls.notifiedThresholds[key] == nil else { return }
-        var updated = usageControls
-        updated.notifiedThresholds[key] = Date()
-        guard let service = app.service, let profile = app.selectedAccountProfile else { return }
-        persistUsageControls(updated, service: service, profile: profile, updateStatus: false)
-        guard usageControls.macOSNotificationsEnabled else { return }
+        guard form.saved.notifiedThresholds[key] == nil else { return }
+        let now = Date()
+        do {
+            try updateStoredUsageControls(for: profile) { settings in
+                settings.notifiedThresholds[key] = now
+                let kept = settings.notifiedThresholds.sorted { $0.value > $1.value }.prefix(48)
+                settings.notifiedThresholds = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+            }
+        } catch {
+            // Not noted as sent, so it would be sent again on every check.
+            return
+        }
+        guard form.saved.macOSNotificationsEnabled else { return }
         let notificationTitle = app.localized("AgentBridge Usage Alert")
         let notificationBody = app.localized(message)
         UNUserNotificationCenter.current().getNotificationSettings { settings in
@@ -468,32 +579,6 @@ final class UsageModel {
             content.body = notificationBody
             content.sound = .default
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
-        }
-    }
-
-    private func persistUsageControls(
-        _ updated: UsageControlSettings,
-        service: BridgeService,
-        profile: AccountProfile,
-        updateStatus: Bool = true
-    ) {
-        var updated = updated
-        if updated.notifiedThresholds.count > 48 {
-            let retainedKeys = updated.notifiedThresholds.sorted { $0.value > $1.value }.prefix(48).map(\.key)
-            updated.notifiedThresholds = updated.notifiedThresholds.filter { retainedKeys.contains($0.key) }
-        }
-        do {
-            try service.saveUsageControlSettings(updated, provider: profile.provider, profileID: profile.id)
-            if app.selectedProfileIDs[profile.provider] == profile.id, app.settings.defaultProvider == profile.provider {
-                usageControls = updated
-            }
-            if updateStatus {
-                usageControlStatus = updated.macOSNotificationsEnabled
-                    ? "macOS threshold notifications are enabled. Alerts will also remain in the app."
-                    : "macOS notifications are disabled. Threshold alerts will still remain in the app."
-            }
-        } catch {
-            if updateStatus { usageControlStatus = error.localizedDescription }
         }
     }
 

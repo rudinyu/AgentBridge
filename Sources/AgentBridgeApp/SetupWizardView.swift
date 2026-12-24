@@ -393,6 +393,12 @@ struct SetupWizardView: View {
 
             GroupBox(model.localized("Optional local subscription run caps")) {
                 VStack(alignment: .leading, spacing: 10) {
+                    if !wizard.usageControlsAreLoaded {
+                        Label(model.localized("The limits of this account could not be loaded, so they are not shown and cannot be changed. They appear here once they can be read."), systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     usageLimitRow(model.localized("Runs in rolling 5 hours"), keyPath: \.subscriptionFiveHourRunLimit)
                     usageLimitRow(model.localized("Runs in rolling 24 hours"), keyPath: \.subscriptionDailyRunLimit)
                     usageLimitRow(model.localized("Runs in rolling 7 days"), keyPath: \.subscriptionWeeklyRunLimit)
@@ -412,6 +418,7 @@ struct SetupWizardView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                .disabled(!wizard.usageControlsAreLoaded)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)
             }

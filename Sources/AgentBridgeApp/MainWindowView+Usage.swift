@@ -23,11 +23,13 @@ extension MainWindowView {
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                usageControlsNotLoadedNote
                 Toggle("macOS Threshold Notifications (notification permission required)", isOn: Binding(
                     get: { model.usage.usageControls.macOSNotificationsEnabled },
                     set: { model.usage.setMacOSUsageNotificationsEnabled($0) }
                 ))
                 .font(.caption2)
+                .disabled(!model.usage.usageControlsAreLoaded)
                 if !model.usage.usageControlStatus.isEmpty {
                     Text(model.localized(model.usage.usageControlStatus))
                         .font(.caption2).foregroundStyle(.secondary)
@@ -36,6 +38,16 @@ extension MainWindowView {
                 workNotificationToggle
             }
             .padding(.vertical, 2)
+        }
+    }
+
+    /// Empty fields would otherwise read as "no limit".
+    @ViewBuilder
+    var usageControlsNotLoadedNote: some View {
+        if !model.usage.usageControlsAreLoaded {
+            Label("The limits of this account could not be loaded, so they are not shown and cannot be changed. They appear here once they can be read.", systemImage: "exclamationmark.triangle")
+                .font(.caption2).foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -184,6 +196,7 @@ extension MainWindowView {
             }
             DisclosureGroup("AgentBridge Local Run Limits") {
                 VStack(alignment: .leading, spacing: 6) {
+                    usageControlsNotLoadedNote
                     Text("Leave a field empty or enter 0 for no limit. Limits count AgentBridge-managed read-only runs and interactive session launches; they do not represent provider limits or turns inside a TUI.")
                         .font(.caption2).foregroundStyle(.secondary)
                     usageLimitRow("Last 5 Hours", keyPath: \.subscriptionFiveHourRunLimit)
@@ -193,6 +206,7 @@ extension MainWindowView {
                     Button("Save Local Limits") { model.usage.saveUsageControlSettings() }
                         .controlSize(.small)
                 }
+                .disabled(!model.usage.usageControlsAreLoaded)
                 .padding(.top, 4)
             }
         }
@@ -223,6 +237,10 @@ extension MainWindowView {
                     : "This Claude account has a separate ledger shared by the app and CLI."
                 Text(String(format: model.localized("UTC %@ · Local monthly limit $%.2f. This ledger is separate from Anthropic provider credits and billing. %@"), budget.month, budget.monthlyLimitUSD, model.localized(builtInLedgerNote)))
                     .font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if !model.usage.budgetWasRead {
+                Label("The local API budget of this account could not be read, so its limit and spending are not shown.", systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 Label("No local monthly API limit is set for this Claude account. API runs remain disabled until one is configured.", systemImage: "exclamationmark.triangle")
@@ -263,6 +281,7 @@ extension MainWindowView {
             }
             DisclosureGroup("Claude API Local Controls") {
                 VStack(alignment: .leading, spacing: 6) {
+                    usageControlsNotLoadedNote
                     if model.selectedAccountProfile?.id == AccountProfile.defaultID(for: .claude) {
                         Text("The built-in Claude account keeps its existing US$140 AgentBridge monthly ledger, shared by the app and CLI. Older records have no account field and may span accounts, so they cannot be split retroactively.")
                             .font(.caption2).foregroundStyle(.secondary)
@@ -295,6 +314,7 @@ extension MainWindowView {
                     Button("Save Local Controls") { model.usage.saveUsageControlSettings() }
                         .controlSize(.small)
                 }
+                .disabled(!model.usage.usageControlsAreLoaded)
                 .padding(.top, 4)
             }
             Text("The USD budget entered for each run is that run's limit. The local monthly budget, API run counts, and provider credits are separate limits. Disabling future API runs only blocks future AgentBridge API runs for this account; it does not switch accounts or modes.")
@@ -326,6 +346,7 @@ extension MainWindowView {
                 .fixedSize(horizontal: false, vertical: true)
             DisclosureGroup("AgentBridge Local Token Limits") {
                 VStack(alignment: .leading, spacing: 6) {
+                    usageControlsNotLoadedNote
                     Text("Leave a field empty or enter 0 for no limit. Limits count all reported tokens, including cached input, in both subscription and API mode. A run is refused once a limit is reached; the run that crosses it still finishes, because tokens are known only after a run.")
                         .font(.caption2).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -336,6 +357,7 @@ extension MainWindowView {
                     Button("Save Local Limits") { model.usage.saveUsageControlSettings() }
                         .controlSize(.small)
                 }
+                .disabled(!model.usage.usageControlsAreLoaded)
                 .padding(.top, 4)
             }
         }
