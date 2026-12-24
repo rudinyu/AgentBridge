@@ -6,10 +6,20 @@ import Foundation
 /// and applied on it afterwards. Each read keeps its own result so the apply
 /// step reports errors exactly where the synchronous refresh did.
 struct RefreshReads: Sendable {
+    /// One session's reads. Each has its own result, so one that fails does not
+    /// stop the others.
     struct SelectedSession: Sendable {
-        var events: [AuditEvent]
-        var memory: SharedMemorySnapshot
-        var handoffs: [ProjectMemoryHandoff]
+        var events: Result<[AuditEvent], Error>
+        var memory: Result<SharedMemorySnapshot, Error>
+        var handoffs: Result<[ProjectMemoryHandoff], Error>
+
+        static func load(service: BridgeService, sessionID: UUID) -> SelectedSession {
+            SelectedSession(
+                events: Result { try service.events(sessionID: sessionID) },
+                memory: Result { try service.sharedMemory(sessionID: sessionID) },
+                handoffs: Result { try service.projectMemoryHandoffs(sessionID: sessionID) }
+            )
+        }
     }
 
     /// The session the selected-session reads belong to: the selection, or the
@@ -25,20 +35,12 @@ struct RefreshReads: Sendable {
     var activeExtensions: Result<[ActiveExtensionConfigurationSummary], Error>
     /// The last saved `/usage` report for each provider's selected account.
     var savedUsageReports: [ProviderUsageReport]
-    var selected: Result<SelectedSession, Error>?
+    var selected: SelectedSession?
 
     static func load(service: BridgeService, selectedSessionID: UUID?) -> RefreshReads {
         let sessions = Result { try service.sessions() }
         let sessionID = selectedSessionID ?? (try? sessions.get())?.first?.id
-        let selected = sessionID.map { id in
-            Result {
-                SelectedSession(
-                    events: try service.events(sessionID: id),
-                    memory: try service.sharedMemory(sessionID: id),
-                    handoffs: try service.projectMemoryHandoffs(sessionID: id)
-                )
-            }
-        }
+        let selected = sessionID.map { SelectedSession.load(service: service, sessionID: $0) }
         let selectedProfileIDs = Result {
             var ids: [AgentProvider: UUID] = [:]
             for provider in AgentProvider.allCases { ids[provider] = try service.selectedAccountProfile(provider: provider).id }

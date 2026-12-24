@@ -19,24 +19,19 @@ final class SessionNotesAndHandoffDraftTests: XCTestCase {
         let sameScope: SessionRecord
         let b: SessionRecord
 
-        private func eventsFile(_ session: SessionRecord) -> URL {
-            service.store.rootURL.appendingPathComponent("events/\(session.id.uuidString.lowercased()).jsonl")
+        /// The file that holds the session's shared memory, which exists once it has notes.
+        func memoryFile(_ session: SessionRecord) throws -> URL {
+            let scope = try SharedMemoryScope(repositoryPath: session.sourceRepositoryPath, snapshotCommit: session.snapshotCommit)
+            return service.store.sharedMemoryURL.appendingPathComponent("\(scope.key).json")
         }
 
-        /// A folder in place of the events file makes reading the session fail
-        /// before its memory is read, though the memory itself is fine.
+        /// Makes the session's shared memory unreadable, though it is still there.
         func breakReads(of session: SessionRecord) throws {
-            let file = eventsFile(session)
-            if FileManager.default.fileExists(atPath: file.path) {
-                try FileManager.default.moveItem(at: file, to: file.appendingPathExtension("saved"))
-            }
-            try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: memoryFile(session).path)
         }
 
         func repairReads(of session: SessionRecord) throws {
-            let file = eventsFile(session), saved = file.appendingPathExtension("saved")
-            try FileManager.default.removeItem(at: file)
-            if FileManager.default.fileExists(atPath: saved.path) { try FileManager.default.moveItem(at: saved, to: file) }
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: memoryFile(session).path)
         }
 
         func notes(_ session: SessionRecord) throws -> String { try service.sharedMemory(sessionID: session.id).notes }
@@ -75,7 +70,9 @@ final class SessionNotesAndHandoffDraftTests: XCTestCase {
             }
         }
         model.refresh()
-        return Fixture(model: model, service: service, a: a, sameScope: sameScope, b: b)
+        let fixture = Fixture(model: model, service: service, a: a, sameScope: sameScope, b: b)
+        addTeardownBlock { for session in [a, b] { try? fixture.repairReads(of: session) } }
+        return fixture
     }
 
     // MARK: Memory notes
@@ -85,7 +82,8 @@ final class SessionNotesAndHandoffDraftTests: XCTestCase {
             let fixture = try await makeFixture()
             let model = fixture.model
             try fixture.service.setSharedMemoryNotes(sessionID: fixture.a.id, notes: "A's notes")
-            try fixture.service.setSharedMemoryNotes(sessionID: fixture.b.id, notes: existing)
+            // Saved twice, so that there is a file to break when the notes are empty.
+            for notes in ["Older", existing] { try fixture.service.setSharedMemoryNotes(sessionID: fixture.b.id, notes: notes) }
             selectSession(fixture.a.id, in: model)
             model.refreshSelectedEvents()
             XCTAssertTrue(model.memoryNotesAreLoaded)
@@ -97,13 +95,13 @@ final class SessionNotesAndHandoffDraftTests: XCTestCase {
             model.errorMessage = nil
             model.saveMemoryNotes()
             XCTAssertEqual(model.errorMessage, "The notes for this project and commit are not loaded, so nothing was saved. Try again once they load.")
-            XCTAssertEqual(try fixture.notes(fixture.b), existing)
 
             // The periodic refresh fails the same way and changes nothing.
             model.refresh()
             XCTAssertFalse(model.memoryNotesAreLoaded)
 
             try fixture.repairReads(of: fixture.b)
+            XCTAssertEqual(try fixture.notes(fixture.b), existing)
             model.refresh()
             XCTAssertTrue(model.memoryNotesAreLoaded)
             XCTAssertEqual(model.memoryNotes, existing)
@@ -130,10 +128,10 @@ final class SessionNotesAndHandoffDraftTests: XCTestCase {
         model.errorMessage = nil
         model.carryForwardSelectedMemory()
         XCTAssertEqual(model.errorMessage, "The notes for this project and commit are not loaded, so no handoff was created and no notes were changed. Try again once they load, or leave the notes out.")
-        XCTAssertEqual(try fixture.notes(fixture.b), "B's own notes")
         XCTAssertTrue(try fixture.service.projectMemoryHandoffs(sessionID: fixture.b.id).isEmpty)
 
         try fixture.repairReads(of: fixture.b)
+        XCTAssertEqual(try fixture.notes(fixture.b), "B's own notes")
         model.refresh()
         model.errorMessage = nil
         model.carryForwardSelectedMemory()
@@ -150,7 +148,7 @@ final class SessionNotesAndHandoffDraftTests: XCTestCase {
         model.memoryNotes = "A's secret edit"
         try fixture.breakReads(of: fixture.b)
         selectSession(fixture.b.id, in: model)
-        // Saving a handoff also writes an event. The notes stay not loaded until the next read.
+        // Saving a handoff also reads the memory. The notes stay not loaded until the next read.
         try fixture.repairReads(of: fixture.b)
         XCTAssertFalse(model.memoryNotesAreLoaded)
         model.requestedAccessMode = .readOnly
@@ -184,6 +182,7 @@ final class SessionNotesAndHandoffDraftTests: XCTestCase {
         XCTAssertEqual(model.memoryNotes, "Unsaved")
 
         // Another commit that cannot be read does not cost the edits either.
+        try fixture.service.setSharedMemoryNotes(sessionID: fixture.b.id, notes: "B's own notes")
         try fixture.breakReads(of: fixture.b)
         selectSession(fixture.b.id, in: model)
         selectSession(fixture.a.id, in: model)
