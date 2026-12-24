@@ -83,9 +83,14 @@ final class AppModel {
     }
     var providerHandoffDocument: ProjectHandoffMarkdownDocument?
     var providerHandoffScopeIdentifier: String?
-    /// The last handoff-load failure shown for a session, so a failure that
-    /// repeats on every refresh is reported once instead of each time.
-    private var providerHandoffLoadFailure: (sessionID: UUID, message: String)?
+    /// What a refresh reads for the selected session, each on its own.
+    private enum SessionRead { case events, memory, handoffs, providerHandoff }
+    /// The failures already reported for a session, so one that repeats on every
+    /// refresh is reported once instead of each time.
+    @ObservationIgnored private var reportedReadFailures: (sessionID: UUID, messages: [SessionRead: String])?
+    /// The sessions that `events` and `projectMemoryHandoffs` were read for.
+    @ObservationIgnored private var eventsSessionID: UUID?
+    @ObservationIgnored private var memoryHandoffsSessionID: UUID?
     var apiBudget = ""
     var apiKey = ""
     var confirmAPIRun = false
@@ -523,18 +528,78 @@ final class AppModel {
     /// was loading, is skipped; the next refresh reads the right one.
     private func applySelectedSessionReads(_ reads: RefreshReads, for sessionID: UUID) {
         guard reads.sessionID == sessionID, let selected = reads.selected else { return }
-        switch selected {
-        case .success(let session):
-            events = session.events
-            outputText = events.last(where: { $0.kind == "run.output" })?.message ?? ""
-            showMemory(session.memory, for: sessionID)
-            projectMemoryHandoffs = session.handoffs
-            loadProviderHandoffMarkdown(for: sessionID)
-            refreshChangeDiffIfNeeded(for: sessionID)
-            changes.drafts.pickUpSavedDraft(for: sessionID)
+        apply(selected, for: sessionID)
+    }
+
+    /// Applies each read for the selected session on its own. After a failed one,
+    /// what is shown for this session stays, and another session's is cleared.
+    private func apply(_ reads: RefreshReads.SelectedSession, for sessionID: UUID) {
+        switch reads.events {
+        case .success(let loaded):
+            events = loaded
+            outputText = loaded.last(where: { $0.kind == "run.output" })?.message ?? ""
+            eventsSessionID = sessionID
+            sessionReadSucceeded(.events, for: sessionID)
         case .failure(let error):
-            errorMessage = error.localizedDescription
+            if eventsSessionID != sessionID { clearEvents() }
+            sessionReadFailed(.events, for: sessionID, error)
         }
+        switch reads.memory {
+        case .success(let snapshot):
+            showMemory(snapshot, for: sessionID)
+            sessionReadSucceeded(.memory, for: sessionID)
+        case .failure(let error):
+            // The notes stay: they may be unsaved, and are written only to their own scope.
+            if !memoryNotesAreLoaded { memorySnapshot = nil }
+            sessionReadFailed(.memory, for: sessionID, error)
+        }
+        switch reads.handoffs {
+        case .success(let handoffs):
+            projectMemoryHandoffs = handoffs
+            memoryHandoffsSessionID = sessionID
+            sessionReadSucceeded(.handoffs, for: sessionID)
+        case .failure(let error):
+            if memoryHandoffsSessionID != sessionID { clearMemoryHandoffs() }
+            sessionReadFailed(.handoffs, for: sessionID, error)
+        }
+        loadProviderHandoffMarkdown(for: sessionID)
+        refreshChangeDiffIfNeeded(for: sessionID)
+        changes.drafts.pickUpSavedDraft(for: sessionID)
+    }
+
+    private func clearEvents() {
+        events = []
+        outputText = ""
+        eventsSessionID = nil
+    }
+
+    private func clearMemoryHandoffs() {
+        projectMemoryHandoffs = []
+        memoryHandoffsSessionID = nil
+    }
+
+    private func sessionReadSucceeded(_ read: SessionRead, for sessionID: UUID) {
+        if reportedReadFailures?.sessionID == sessionID {
+            reportedReadFailures?.messages[read] = nil
+        } else {
+            reportedReadFailures = nil
+        }
+    }
+
+    /// Reports a failure unless this session already reported the same message,
+    /// also for another read. An alert still on screen is not replaced; the next
+    /// refresh after it is dismissed reports the failure.
+    private func sessionReadFailed(_ read: SessionRead, for sessionID: UUID, _ error: Error) {
+        let message = error.localizedDescription
+        var messages = reportedReadFailures?.sessionID == sessionID ? reportedReadFailures?.messages ?? [:] : [:]
+        if !messages.values.contains(message) {
+            guard errorMessage == nil || errorMessage == message else { return }
+            errorMessage = message
+            // The setup window covers the alert and drops it on closing.
+            if setupWizard.isPresented { return }
+        }
+        messages[read] = message
+        reportedReadFailures = (sessionID, messages)
     }
 
     /// Shows memory read for `sessionID`. Notes already being edited for the same
@@ -562,26 +627,21 @@ final class AppModel {
 
     func refreshSelectedEvents() {
         guard let service, let selectedSessionID else {
-            events = []
+            clearEvents()
+            clearMemoryHandoffs()
             memorySnapshot = nil
             memoryNotes = ""
             memoryNotesSource = nil
             providerHandoffDocument = nil
             providerHandoffScopeIdentifier = nil
-            providerHandoffLoadFailure = nil
+            reportedReadFailures = nil
             return
         }
+        apply(.load(service: service, sessionID: selectedSessionID), for: selectedSessionID)
         do {
-            events = try service.events(sessionID: selectedSessionID)
-            outputText = events.last(where: { $0.kind == "run.output" })?.message ?? ""
-            let snapshot = try service.sharedMemory(sessionID: selectedSessionID)
-            showMemory(snapshot, for: selectedSessionID)
-            projectMemoryHandoffs = try service.projectMemoryHandoffs(sessionID: selectedSessionID)
-            loadProviderHandoffMarkdown(for: selectedSessionID)
             taskRecords = try service.taskRecords()
-            refreshChangeDiffIfNeeded(for: selectedSessionID)
         } catch {
-            errorMessage = error.localizedDescription
+            if errorMessage == nil { errorMessage = error.localizedDescription }
         }
     }
 
@@ -589,13 +649,13 @@ final class AppModel {
         guard let service, let session = sessions.first(where: { $0.id == sessionID }) else {
             providerHandoffDocument = nil
             providerHandoffScopeIdentifier = nil
-            providerHandoffLoadFailure = nil
+            sessionReadSucceeded(.providerHandoff, for: sessionID)
             return
         }
         do {
             let document = try service.projectHandoffMarkdown(sessionID: sessionID)
             guard selectedSessionID == sessionID else { return }
-            providerHandoffLoadFailure = nil
+            sessionReadSucceeded(.providerHandoff, for: sessionID)
             providerHandoffDocument = document
             providerHandoffScopeIdentifier = document == nil
                 ? nil
@@ -606,14 +666,7 @@ final class AppModel {
         } catch {
             providerHandoffDocument = nil
             providerHandoffScopeIdentifier = nil
-            let message = error.localizedDescription
-            if let previous = providerHandoffLoadFailure,
-               previous.sessionID == sessionID,
-               previous.message == message {
-                return
-            }
-            providerHandoffLoadFailure = (sessionID: sessionID, message: message)
-            errorMessage = message
+            sessionReadFailed(.providerHandoff, for: sessionID, error)
         }
     }
 
@@ -1625,6 +1678,7 @@ final class AppModel {
                 includeNotes: includeMemoryNotes
             )
             projectMemoryHandoffs = try service.projectMemoryHandoffs(sessionID: source.id)
+            memoryHandoffsSessionID = source.id
             status = "Created an explicit memory handoff: \(handoff.sourceCommit.prefix(12)) → \(handoff.targetCommit.prefix(12))."
             selectedMemoryTurnIDs = []
             includeMemoryNotes = false
