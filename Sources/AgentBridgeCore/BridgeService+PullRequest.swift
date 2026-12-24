@@ -153,14 +153,7 @@ extension BridgeService {
         // The pull request needs gh, so nothing is committed or pushed without it.
         var gh: URL?
         if session.pullRequestURL == nil {
-            switch await gitHubCLIStatus(host: repository?.host) {
-            case .notInstalled:
-                throw AgentBridgeError.invalidInput("The GitHub CLI (gh) is not installed. Install it with `brew install gh`, then try again.")
-            case .notAuthenticated:
-                throw AgentBridgeError.invalidInput("The GitHub CLI is not signed in. Sign in with `gh auth login` in Terminal, then try again.")
-            case .ready(let path):
-                gh = URL(fileURLWithPath: path)
-            }
+            gh = try await requireGitHubCLI(host: repository?.host)
         }
 
         var results: [PullRequestStepResult] = []
@@ -363,10 +356,12 @@ extension BridgeService {
         return (url, false)
     }
 
+    /// Its groups are the host, the owner and the repository.
+    static let pullRequestURLPattern = #"https://([A-Za-z0-9.\-]+(?::[0-9]+)?)/([A-Za-z0-9._\-]+)/([A-Za-z0-9._\-]+)/pull/[0-9]+"#
+
     /// The last `https://…/pull/N` URL in `text`.
     static func pullRequestURL(in text: String) -> String? {
-        let pattern = #"https://[A-Za-z0-9.\-]+(?::[0-9]+)?/[A-Za-z0-9._\-]+/[A-Za-z0-9._\-]+/pull/[0-9]+"#
-        guard let expression = try? NSRegularExpression(pattern: pattern) else { return nil }
+        guard let expression = try? NSRegularExpression(pattern: pullRequestURLPattern) else { return nil }
         let matches = expression.matches(in: text, range: NSRange(text.startIndex..., in: text))
         return matches.last.flatMap { Range($0.range, in: text).map { String(text[$0]) } }
     }
@@ -506,6 +501,17 @@ extension BridgeService {
         return .ready(executablePath: gh.path)
     }
 
+    func requireGitHubCLI(host: String?) async throws -> URL {
+        switch await gitHubCLIStatus(host: host) {
+        case .notInstalled:
+            throw AgentBridgeError.invalidInput("The GitHub CLI (gh) is not installed. Install it with `brew install gh`, then try again.")
+        case .notAuthenticated:
+            throw AgentBridgeError.invalidInput("The GitHub CLI is not signed in. Sign in with `gh auth login` in Terminal, then try again.")
+        case .ready(let path):
+            return URL(fileURLWithPath: path)
+        }
+    }
+
     private func gitHubDefaultBranch(gh: URL, repository: GitHubRepository, worktree: URL) async throws -> String? {
         let result = try await runPublishingProcess(
             gh, ["repo", "view", repository.argument, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"],
@@ -606,12 +612,13 @@ extension BridgeService {
 
     /// Runs one program with argv and no shell. A failure reports the exit code and
     /// the end of its error output, redacted, which is what says why a push failed.
-    private func runPublishingProcess(
+    func runPublishingProcess(
         _ executable: URL,
         _ arguments: [String],
         workingDirectory: URL?,
         standardInput: Data = Data(),
         timeout: TimeInterval,
+        outputLimit: Int = 1_048_576,
         allowedExitCodes: Set<Int32>? = [0],
         cancellation: CancellationFlag = CancellationFlag()
     ) async throws -> ProcessResult {
@@ -622,20 +629,24 @@ extension BridgeService {
             workingDirectoryURL: workingDirectory,
             standardInput: standardInput,
             timeout: timeout,
-            outputLimit: 1_048_576,
+            outputLimit: outputLimit,
             endsWithParent: true
         )
         let result = try await runner.run(spec, cancellation: cancellation)
         if result.wasCancelled { throw AgentBridgeError.processCancelled }
         if result.timedOut { throw AgentBridgeError.processTimedOut }
         if let allowedExitCodes, !allowedExitCodes.contains(result.exitCode) {
-            let program = executable.lastPathComponent
-            let detail = Self.publishingErrorSummary(result.standardError)
-            throw AgentBridgeError.invalidInput(detail.isEmpty
-                ? "\(program) exited with code \(result.exitCode)."
-                : "\(program) exited with code \(result.exitCode): \(detail)")
+            throw Self.publishingFailure(of: executable, result)
         }
         return result
+    }
+
+    static func publishingFailure(of executable: URL, _ result: ProcessResult) -> AgentBridgeError {
+        let program = executable.lastPathComponent
+        let detail = publishingErrorSummary(result.standardError)
+        return .invalidInput(detail.isEmpty
+            ? "\(program) exited with code \(result.exitCode)."
+            : "\(program) exited with code \(result.exitCode): \(detail)")
     }
 
     /// The last lines of a program's error output, without credentials in URLs and
@@ -645,11 +656,13 @@ extension BridgeService {
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        var text = lines.suffix(6).joined(separator: " ")
-        if let expression = try? NSRegularExpression(pattern: #"(https?://)[^/\s@]+@"#) {
-            text = expression.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1")
-        }
-        text = OutputRedactor.redact(text)
+        let text = OutputRedactor.redact(withoutURLCredentials(in: lines.suffix(6).joined(separator: " ")))
         return text.count > 600 ? String(text.suffix(600)) : text
+    }
+
+    /// `text` with any `user:password@` removed from the web addresses in it.
+    static func withoutURLCredentials(in text: String) -> String {
+        guard let expression = try? NSRegularExpression(pattern: #"(https?://)[^/\s@]+@"#) else { return text }
+        return expression.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1")
     }
 }

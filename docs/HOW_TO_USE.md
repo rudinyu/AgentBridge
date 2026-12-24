@@ -245,11 +245,14 @@ After applying, **Changes** shows the branch and worktree and a **Commit, Push a
 
 The GitHub CLI (`gh`) must be installed (it is looked for on your PATH, `/opt/homebrew/bin` and `/usr/local/bin`) and signed in. AgentBridge checks only the exit code of `gh auth status` and never signs you in; if it is not signed in, run `gh auth login` in Terminal, then try again. Each step is recorded on the session when it succeeds. If one fails, the sheet shows which, and **Retry** continues from that step without a second commit or pull request. Applying again to a new branch starts over. The Activity timeline records `change.pr.committed`, `change.pr.pushed`, `change.pr.opened` and `change.pr.failed`, with errors redacted.
 
+To see how CI went, choose **Check CI Results** below the pull request's address. AgentBridge reads the checks once with `gh`; it never polls, and **Check Again** reads them again. Failures come first. For a failed or cancelled GitHub Actions check of the same repository, **Show Failing Log…** shows an excerpt: the first lines that say what failed and the end of the failed step. For other checks, use **Open in Browser**. Secrets of known forms are redacted, but the log comes from CI and may contain other people's text, so check it, edit it, and choose **Add to Change Request** to put it after your text in **What should change?**. The whole request can be up to 8,000 bytes. Adding it sends nothing and changes nothing. To fix the failure, draft, review and approve a new plan, run it and verify again. The branch of the pull request already has a commit, so apply the new result to a new branch; that opens a new pull request, and the earlier one stays open until you close it.
+
 Unlike AgentBridge's other Git commands, which use a private home folder and no global Git config, these commands run your own Git and `gh` with your home folder, PATH (plus the Homebrew folders), SSH agent (`SSH_AUTH_SOCK`), gh configuration and token variables, GnuPG home and proxy settings, so your identity, credential helpers, SSH keys, commit signing and gh sign-in work as in Terminal. Prompts are turned off, so a credential that needs typing fails instead of waiting. No other environment variables are passed, and provider runs keep their separate sanitized environment.
 
 ```sh
 "$CLI" changes pr "$SESSION_ID"            # prints everything it would do; changes nothing
 "$CLI" changes pr "$SESSION_ID" --base main --message-file msg.txt --body-file body.md --confirm
+"$CLI" changes checks "$SESSION_ID" --failed-log   # reads the CI results once; changes nothing
 ```
 
 Options: `--remote NAME`, `--base BRANCH`, `--title TEXT`, `--body-file PATH`, `--message-file PATH`, `--no-draft`. Without `--confirm` the command only prints the preview. Run it again after a failure to continue.

@@ -430,7 +430,7 @@ public enum DiffReviewRequestComposer {
                 : "new \(noun) \(numbers)"
             header = "\(number). \(DiffReviewRequestComposer.visible(comment.path)), \(place):"
             quoted = comment.lines.map { DiffReviewRequestComposer.visible($0.patchText) }
-            fence = String(repeating: "`", count: max(3, (quoted.map(DiffReviewRequestComposer.longestBacktickRun).max() ?? 0) + 1))
+            fence = DiffReviewRequestComposer.fence(for: quoted)
             self.comment = "Comment: " + comment.text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
@@ -462,6 +462,11 @@ public enum DiffReviewRequestComposer {
         }
     }
 
+    /// A fence longer than any run of backticks in the lines, so they cannot close it.
+    static func fence(for lines: [String]) -> String {
+        String(repeating: "`", count: max(3, (lines.map(longestBacktickRun).max() ?? 0) + 1))
+    }
+
     private static func longestBacktickRun(_ text: String) -> Int {
         var longest = 0
         var current = 0
@@ -484,9 +489,14 @@ public enum DiffReviewRequestComposer {
         return result
     }
 
+    /// `text`, or as much of its start as fits in `bytes` with a mark that it was cut.
+    static func shortened(_ text: String, bytes: Int) -> String {
+        text.utf8.count <= bytes ? text : prefix(text, bytes: bytes - 3) + "…"
+    }
+
     /// Shows control characters and other line separators as text, so quoted
     /// code or a path cannot add lines of its own and the request has no NUL.
-    private static func visible(_ text: String) -> String {
+    static func visible(_ text: String) -> String {
         func isPlain(_ scalar: Unicode.Scalar) -> Bool {
             scalar == "\t" || !(scalar.properties.generalCategory == .control
                 || scalar.properties.generalCategory == .lineSeparator

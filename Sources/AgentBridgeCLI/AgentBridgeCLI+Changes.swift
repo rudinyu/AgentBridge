@@ -5,7 +5,7 @@ import AgentBridgeCore
 extension AgentBridgeCLI {
     static func changesCommand(_ arguments: [String], service: BridgeService) async throws {
         guard let action = arguments.first else {
-            throw AgentBridgeError.invalidInput("Usage: agentbridge changes draft|plan|approve|run|fix|diff|restore|restore-all|export|verify|accept|apply|pr|explain|summarize ...")
+            throw AgentBridgeError.invalidInput("Usage: agentbridge changes draft|plan|approve|run|fix|diff|restore|restore-all|export|verify|accept|apply|pr|checks|explain|summarize ...")
         }
         switch action {
         case "draft":
@@ -87,6 +87,8 @@ extension AgentBridgeCLI {
             print("To commit, push and open a pull request, run `agentbridge changes pr \(sessionID.uuidString.lowercased())` to review it first.")
         case "pr":
             try await changesPullRequest(arguments, service: service)
+        case "checks":
+            try await changesChecks(arguments, service: service)
         case "explain":
             try await changesExplain(arguments, service: service)
         case "summarize":
@@ -206,6 +208,39 @@ extension AgentBridgeCLI {
         }
         print("Pull request: \(outcome.pullRequestURL)")
         print("Nothing was merged.")
+    }
+
+    /// Prints the CI results of the session's pull request; with `--failed-log`
+    /// also what the failed GitHub Actions checks printed.
+    static func changesChecks(_ arguments: [String], service: BridgeService) async throws {
+        guard arguments.count == 2 || (arguments.count == 3 && arguments[2] == "--failed-log"),
+              let sessionID = UUID(uuidString: arguments[1]) else {
+            throw AgentBridgeError.invalidInput("Usage: agentbridge changes checks SESSION-ID [--failed-log]")
+        }
+        let report = try await service.pullRequestChecks(sessionID: sessionID)
+        print("Pull request: \(report.url) (\(report.state.rawValue.lowercased()))")
+        print("Newest commit: \(report.headCommit)\(report.headIsPushedCommit ? "" : " (not the one AgentBridge pushed)")")
+        print(report.summary.message)
+        for check in report.checks {
+            let details = [check.workflow, check.event, check.state].filter { !$0.isEmpty }.joined(separator: " · ")
+            print("  \(check.bucket.title)  \(check.name)\(details.isEmpty ? "" : "  (\(details))")")
+            if let link = check.link { print("    \(link)") }
+        }
+        if report.totalCheckCount > report.checks.count {
+            print("Showing \(report.checks.count) of \(report.totalCheckCount) checks, failures first.")
+        }
+        guard arguments.count == 3 else { return }
+        for check in report.checks where check.bucket == .fail && check.offersLog {
+            print("\n--- Failing log: \(check.name) ---")
+            do {
+                let log = try await service.pullRequestCheckLog(sessionID: sessionID, check: check)
+                print(log.excerpt)
+                if log.endIsMissing { print("[The log was too long to read to its end, so its last part is missing.]") }
+            } catch AgentBridgeError.invalidInput(let message) {
+                // One expired log does not hide the others.
+                print("[\(message)]")
+            }
+        }
     }
 
     static func pullRequestStepName(_ step: PullRequestStep) -> String {

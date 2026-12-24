@@ -74,9 +74,45 @@ enum PullRequestPresentation {
         return nil
     }
 
-    /// Only a GitHub web address is opened in the browser.
+    /// Only an https address is opened, without a user name that could pose as the host.
     static func browserURL(_ text: String?) -> URL? {
-        guard let text, let url = URL(string: text), url.scheme == "https", url.host != nil else { return nil }
+        guard let text, let url = URL(string: text), url.scheme == "https", url.host != nil, url.user == nil else { return nil }
         return url
+    }
+
+    // MARK: CI checks
+
+    static func title(of bucket: PullRequestCheckBucket) -> String { "value.check.\(bucket.rawValue)" }
+
+    static func symbol(of bucket: PullRequestCheckBucket) -> String {
+        switch bucket {
+        case .fail: "xmark.octagon.fill"
+        case .cancel: "slash.circle"
+        case .pending: "clock"
+        case .unknown: "questionmark.circle"
+        case .pass: "checkmark.circle.fill"
+        case .skipping: "forward.circle"
+        }
+    }
+
+    /// Why the results may not be about the changes as they are now.
+    static func notes(for report: PullRequestChecksReport) -> [String] {
+        var notes: [String] = []
+        switch report.state {
+        case .merged: notes.append("This pull request is already merged.")
+        case .closed: notes.append("This pull request is closed.")
+        case .open, .unknown: break
+        }
+        if !report.headIsPushedCommit {
+            notes.append("The newest commit of the pull request is not the one AgentBridge pushed, so these results are about a different version of the code.")
+        }
+        return notes
+    }
+
+    static func message(for notice: PullRequestChecksModel.Notice) -> String {
+        switch notice {
+        case .added: "The log was added to “What should change?” at the top of this panel. Review it there, then draft a plan."
+        case .alreadyThere: "This log is already in “What should change?”, so nothing was added."
+        }
     }
 }

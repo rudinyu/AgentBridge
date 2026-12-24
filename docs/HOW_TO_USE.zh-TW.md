@@ -247,11 +247,14 @@ CLI 也提供對應操作：
 
 必須安裝 GitHub CLI（`gh`，會在 PATH、`/opt/homebrew/bin` 與 `/usr/local/bin` 中尋找）並已登入。AgentBridge 只看 `gh auth status` 的結束代碼，絕不替你登入；若尚未登入，請在終端機執行 `gh auth login` 後再試一次。每個步驟成功時都會記錄在工作階段上。若某一步失敗，視窗會顯示是哪一步，「重試」會從該步繼續，不會產生第二個提交或拉取要求。重新套用到新 branch 會從頭開始。活動時間軸會記錄 `change.pr.committed`、`change.pr.pushed`、`change.pr.opened` 與 `change.pr.failed`，錯誤內容會先遮蔽。
 
+若要查看 CI 結果，請按拉取要求網址下方的「查看 CI 結果」。AgentBridge 會用 `gh` 讀取一次檢查結果，不會持續輪詢；按「再次查看」才會重新讀取。失敗的檢查排在最前面。同一個 Repository 的 GitHub Actions 檢查若失敗或被取消，「顯示失敗記錄…」會顯示節錄：最先指出錯誤的幾行，以及失敗步驟的結尾。其他檢查請用「在瀏覽器中開啟」。已知格式的機密資料會先遮蔽，但記錄來自 CI，可能包含其他人撰寫的內容，因此請先檢查並編輯，再按「加入變更請求」，把它接在「要變更什麼？」中你的文字之後。整份請求最多 8,000 個位元組。加入時不會送出或變更任何內容。要修正失敗，請草擬、檢視並核准新的計畫，執行後重新驗證。拉取要求的 branch 上已有提交，因此新的結果必須套用到新的 branch，並會開啟新的拉取要求；先前的拉取要求會保持開啟，直到你自行關閉。
+
 AgentBridge 其他的 Git 指令使用私人 home 資料夾且不讀全域 Git 設定；這些指令則不同，會以你的 home 資料夾、PATH（另加 Homebrew 資料夾）、SSH agent（`SSH_AUTH_SOCK`）、gh 設定與 token 變數、GnuPG home 及 proxy 設定執行你自己的 Git 與 `gh`，讓身分、credential helper、SSH 金鑰、提交簽章與 gh 登入和在終端機中一樣運作。提示輸入已關閉，因此需要輸入的憑證會直接失敗而不會等待。不會傳入其他環境變數，provider 執行仍使用各自經過清理的環境。
 
 ```sh
 "$CLI" changes pr "$SESSION_ID"            # 只列出將會執行的內容，不做任何變更
 "$CLI" changes pr "$SESSION_ID" --base main --message-file msg.txt --body-file body.md --confirm
+"$CLI" changes checks "$SESSION_ID" --failed-log   # 讀取一次 CI 結果，不做任何變更
 ```
 
 選項：`--remote NAME`、`--base BRANCH`、`--title TEXT`、`--body-file PATH`、`--message-file PATH`、`--no-draft`。沒有 `--confirm` 時只會列出預覽。失敗後再執行一次即可繼續。
