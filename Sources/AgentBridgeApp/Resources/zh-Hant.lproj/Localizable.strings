@@ -2286,3 +2286,10 @@
 "The session was removed, but its unsent text and comments could not be deleted." = "工作階段已移除，但無法刪除其未送出的文字與留言。";
 "Removed line %@ (old numbering)" = "已移除的第 %@ 行（舊版行號）";
 "New line %@" = "新版第 %@ 行";
+"The notes for this project and commit are not loaded, so no handoff was created and no notes were changed. Try again once they load, or leave the notes out." = "此專案與提交的備註尚未載入，因此未建立交接，也未變更任何備註。請等備註載入後再試，或不要包含備註。";
+"The notes for this project and commit are not loaded, so nothing was saved. Try again once they load." = "此專案與提交的備註尚未載入，因此未儲存任何內容。請等備註載入後再試。";
+"The notes for this project and commit are not loaded. You can edit and save them once they load." = "此專案與提交的備註尚未載入。載入後即可編輯與儲存。";
+"A local model draft of the handoff details is waiting for your answer." = "本機模型的交接內容草稿正在等待你決定。";
+"Review Draft…" = "檢視草稿…";
+"The local model's draft is ready. Your text stays until you choose whether to replace it." = "本機模型的草稿已就緒。在你決定是否取代之前，你的文字會保留。";
+"You kept your text, so the local model's draft was discarded." = "你保留了自己的文字，因此本機模型的草稿已捨棄。";

@@ -97,7 +97,20 @@ final class AppModel {
     var newProfileName = ""
     var newProfileAllowsSharedMemory = true
     var memorySnapshot: SharedMemorySnapshot?
+    /// The notes being edited. They belong to `memoryNotesSource`, which is not
+    /// the selected session's scope until its memory has been read.
     var memoryNotes = ""
+    /// The scope `memoryNotes` was read for, and that scope as session records
+    /// give it, so it can be compared without reading anything. Nil until a read.
+    private var memoryNotesSource: (key: String, repositoryPath: String, commit: String)?
+
+    /// Whether `memoryNotes` belongs to the selected session's repository and
+    /// commit. "Not loaded" is not "empty": saving then would erase its notes.
+    var memoryNotesAreLoaded: Bool {
+        guard let source = memoryNotesSource, let session = selectedSession else { return false }
+        return source.repositoryPath == session.sourceRepositoryPath
+            && source.commit == session.snapshotCommit.lowercased()
+    }
     var confirmClearMemory = false
     var isSwitchingTarget = false
     var isSavingProviderHandoff = false
@@ -514,8 +527,7 @@ final class AppModel {
         case .success(let session):
             events = session.events
             outputText = events.last(where: { $0.kind == "run.output" })?.message ?? ""
-            if memorySnapshot?.scope.key != session.memory.scope.key { memoryNotes = session.memory.notes }
-            memorySnapshot = session.memory
+            showMemory(session.memory, for: sessionID)
             projectMemoryHandoffs = session.handoffs
             loadProviderHandoffMarkdown(for: sessionID)
             refreshChangeDiffIfNeeded(for: sessionID)
@@ -525,11 +537,35 @@ final class AppModel {
         }
     }
 
+    /// Shows memory read for `sessionID`. Notes already being edited for the same
+    /// repository and commit are kept, also after a failed read or a session
+    /// that shares them.
+    private func showMemory(_ snapshot: SharedMemorySnapshot, for sessionID: UUID, replacingNotes: Bool = false) {
+        if replacingNotes || memoryNotesSource?.key != snapshot.scope.key { memoryNotes = snapshot.notes }
+        let session = sessions.first { $0.id == sessionID }
+        memoryNotesSource = (
+            snapshot.scope.key,
+            session?.sourceRepositoryPath ?? snapshot.scope.repositoryPath,
+            snapshot.scope.snapshotCommit.lowercased()
+        )
+        memorySnapshot = snapshot
+    }
+
+    /// Writes the notes only when they were read for the session's own scope,
+    /// checked again now. Returns false, having written nothing, when not.
+    private func writeMemoryNotes(to session: SessionRecord, service: BridgeService) throws -> Bool {
+        guard memoryNotesAreLoaded, selectedSessionID == session.id,
+              try service.sharedMemory(sessionID: session.id).scope.key == memoryNotesSource?.key else { return false }
+        try service.setSharedMemoryNotes(sessionID: session.id, notes: memoryNotes)
+        return true
+    }
+
     func refreshSelectedEvents() {
         guard let service, let selectedSessionID else {
             events = []
             memorySnapshot = nil
             memoryNotes = ""
+            memoryNotesSource = nil
             providerHandoffDocument = nil
             providerHandoffScopeIdentifier = nil
             providerHandoffLoadFailure = nil
@@ -539,8 +575,7 @@ final class AppModel {
             events = try service.events(sessionID: selectedSessionID)
             outputText = events.last(where: { $0.kind == "run.output" })?.message ?? ""
             let snapshot = try service.sharedMemory(sessionID: selectedSessionID)
-            if memorySnapshot?.scope.key != snapshot.scope.key { memoryNotes = snapshot.notes }
-            memorySnapshot = snapshot
+            showMemory(snapshot, for: selectedSessionID)
             projectMemoryHandoffs = try service.projectMemoryHandoffs(sessionID: selectedSessionID)
             loadProviderHandoffMarkdown(for: selectedSessionID)
             taskRecords = try service.taskRecords()
@@ -1579,8 +1614,9 @@ final class AppModel {
         guard let service, let source = selectedSession,
               let targetID = memoryHandoffTargetSessionID else { return }
         do {
-            if includeMemoryNotes {
-                try service.setSharedMemoryNotes(sessionID: source.id, notes: memoryNotes)
+            if includeMemoryNotes, try !writeMemoryNotes(to: source, service: service) {
+                errorMessage = localized("The notes for this project and commit are not loaded, so no handoff was created and no notes were changed. Try again once they load, or leave the notes out.")
+                return
             }
             let handoff = try service.carryForwardProjectMemory(
                 sourceSessionID: source.id,
@@ -1712,6 +1748,7 @@ final class AppModel {
             providerHandoffDocument = document
             providerHandoffScopeIdentifier = handoffScopeIdentifier
             continuations[source.id] = nil
+            localHelper.dropHandoffDraft(sessionID: source.id)
             status = localized("Quick continuation saved. Switching to the selected provider and account…")
             selectDefaultProvider(targetProvider) { [weak self] result in
                 guard let self else { return }
@@ -2103,7 +2140,10 @@ final class AppModel {
     func saveMemoryNotes() {
         guard let service, let session = selectedSession else { return }
         do {
-            try service.setSharedMemoryNotes(sessionID: session.id, notes: memoryNotes)
+            guard try writeMemoryNotes(to: session, service: service) else {
+                errorMessage = localized("The notes for this project and commit are not loaded, so nothing was saved. Try again once they load.")
+                return
+            }
             memorySnapshot = try service.sharedMemory(sessionID: session.id)
             status = "Shared memory notes saved."
         } catch {
@@ -2116,8 +2156,7 @@ final class AppModel {
         let savedHandoffPrompt = providerHandoffDocument?.suggestedPrompt
         do {
             try service.clearSharedMemory(sessionID: session.id)
-            memorySnapshot = try service.sharedMemory(sessionID: session.id)
-            memoryNotes = memorySnapshot?.notes ?? ""
+            showMemory(try service.sharedMemory(sessionID: session.id), for: session.id, replacingNotes: true)
             providerHandoffDocument = nil
             providerHandoffScopeIdentifier = nil
             if let savedHandoffPrompt {

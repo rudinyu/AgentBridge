@@ -17,6 +17,8 @@
 - The **Commit, Push and Open Pull Request** sheet belongs to the session it was opened for. A slow preview no longer fills another session's sheet or replaces a newer choice of remote, and the sheet closes when another session is selected. Steps already confirmed go on and report to their own session.
 - Exporting, restoring, summarizing, accepting and applying use only the diff of the session shown.
 - When a session was removed but its unsent text could not be deleted, the App kept showing it as selected and counted it as not removed. It is now cleaned up and counted, and the message still says that the text is left. `agentbridge session remove` also says that the session was removed before it reports this.
+- When a session could not be read after switching to it, the memory notes of the previous session stayed in the box, and **Save Notes** or a handoff to another commit could write them over the notes of the selected project and commit. Notes are now saved only to the repository and commit they were read for. Until they load, the box says so and **Save Notes** is off; unsaved edits are still kept while you stay within the same repository and commit.
+- A handoff draft from the local model was discarded without a word when another session was selected as it arrived and its own session's fields already had text, or when you switched away while the question to replace them was open. It now waits for your answer in its own session, with **Review Draft…** in **Shared Project Memory**, and never replaces your text before you agree.
 - **What should change?** no longer waits for typing with all its text selected when the window opens, so a stray key cannot replace it.
 
 ## 0.22.0 — 2026-12-23

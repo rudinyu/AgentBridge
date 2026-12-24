@@ -2286,3 +2286,10 @@
 "The session was removed, but its unsent text and comments could not be deleted." = "The session was removed, but its unsent text and comments could not be deleted.";
 "Removed line %@ (old numbering)" = "Removed line %@ (old numbering)";
 "New line %@" = "New line %@";
+"The notes for this project and commit are not loaded, so no handoff was created and no notes were changed. Try again once they load, or leave the notes out." = "The notes for this project and commit are not loaded, so no handoff was created and no notes were changed. Try again once they load, or leave the notes out.";
+"The notes for this project and commit are not loaded, so nothing was saved. Try again once they load." = "The notes for this project and commit are not loaded, so nothing was saved. Try again once they load.";
+"The notes for this project and commit are not loaded. You can edit and save them once they load." = "The notes for this project and commit are not loaded. You can edit and save them once they load.";
+"A local model draft of the handoff details is waiting for your answer." = "A local model draft of the handoff details is waiting for your answer.";
+"Review Draft…" = "Review Draft…";
+"The local model's draft is ready. Your text stays until you choose whether to replace it." = "The local model's draft is ready. Your text stays until you choose whether to replace it.";
+"You kept your text, so the local model's draft was discarded." = "You kept your text, so the local model's draft was discarded.";
