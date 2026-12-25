@@ -782,6 +782,8 @@ public enum AgentBridgeError: Error, LocalizedError, Equatable {
     case unauthenticated(AgentProvider, String)
     case unsupportedProviderOutput(AgentProvider)
     case providerFailed(AgentProvider, String)
+    /// The run failed because the account's subscription usage limit is used up.
+    case usageLimitReached(ProviderUsageLimit)
     case sessionNotFound(UUID)
     case sessionMismatch(String)
     case workspaceChanged
@@ -805,6 +807,7 @@ public enum AgentBridgeError: Error, LocalizedError, Equatable {
         case .unauthenticated(let provider, let reason): "\(provider.rawValue)  has no confirmed subscription sign-in: \(reason)"
         case .unsupportedProviderOutput(let provider): "\(provider.rawValue)  CLI returned an output format that could not be confirmed as successful."
         case .providerFailed(let provider, let reason): "\(provider.rawValue) run failed: \(reason)"
+        case .usageLimitReached(let limit): "\(limit.provider.rawValue) run failed: the subscription usage limit was reached. The CLI reported: \(limit.detail)"
         case .sessionNotFound(let id): "Could not find session \(id.uuidString)."
         case .sessionMismatch(let message): message
         case .workspaceChanged: "The isolated workspace has changed. Create a new session to pin the new commit."
@@ -829,6 +832,12 @@ extension AgentBridgeError {
     /// What taking a session's run lease reports when the lease is already held,
     /// by another process or by other work in this one.
     public static let sessionBusyMessage = "This session is already running in another window or terminal."
+
+    /// The used-up subscription limit the run failed on, if that is why it failed.
+    public var usageLimit: ProviderUsageLimit? {
+        if case .usageLimitReached(let limit) = self { return limit }
+        return nil
+    }
 
     /// True when the error only says the session's run lease is held elsewhere.
     public var isSessionBusy: Bool { self == .sessionMismatch(Self.sessionBusyMessage) }

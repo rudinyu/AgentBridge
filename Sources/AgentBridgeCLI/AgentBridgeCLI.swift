@@ -11,6 +11,10 @@ enum AgentBridgeCLI {
             try await dispatch(Array(CommandLine.arguments.dropFirst()))
         } catch {
             FileHandle.standardError.write(Data("Error: \(OutputRedactor.redact(error.localizedDescription))\n".utf8))
+            // The time may have come from an event and not be in the CLI's words.
+            if let resetsAt = (error as? AgentBridgeError)?.usageLimit?.resetsAt {
+                FileHandle.standardError.write(Data("The usage limit resets at \(resetsAt.formatted(date: .abbreviated, time: .shortened)).\n".utf8))
+            }
             exit(EXIT_FAILURE)
         }
     }

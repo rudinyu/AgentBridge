@@ -26,6 +26,7 @@ final class AppModel {
     let localHelper = LocalHelperModel()
     let extensions = ExtensionsModel()
     let terminal = TerminalModel()
+    let usageLimits: UsageLimitModel
     var settings = BridgeSettings()
     var sessions: [SessionRecord] = []
     var events: [AuditEvent] = []
@@ -269,6 +270,7 @@ final class AppModel {
     init() {
         appLanguage = AppLanguage.saved
         workNotifier = .shared
+        usageLimits = UsageLimitModel(reminders: .shared)
         // Registered last, once sessions are loaded, so a click that launched the app can open its work.
         defer { WorkNotifier.shared.register(self) }
         setupWizard.attach(to: self)
@@ -306,6 +308,7 @@ final class AppModel {
     init(store: AuditStore, service: BridgeService) {
         appLanguage = .english
         workNotifier = WorkNotifier(defaults: nil)
+        usageLimits = UsageLimitModel(reminders: UsageLimitReminders(center: .none))
         setupWizard.attach(to: self)
         usage.attach(to: self)
         chats.attach(to: self)
@@ -366,7 +369,7 @@ final class AppModel {
         selectedSessionID = id
     }
 
-    /// Opens the session or workflow run a clicked notification is about.
+    /// Opens the session, chat or workflow run a clicked notification is about.
     /// Returns false, changing nothing, when it no longer exists.
     @discardableResult
     func openFinishedWork(_ target: WorkNotificationTarget) -> Bool {
@@ -374,6 +377,9 @@ final class AppModel {
         case .session(let id):
             guard sessions.contains(where: { $0.id == id }) else { return false }
             openProjectSession(id)
+        case .chat(let id):
+            guard chats.discussions.contains(where: { $0.id == id }) else { return false }
+            chats.openDiscussion(id)
         case .autonomousRun(let id):
             guard autonomousRuns.contains(where: { $0.id == id }) else { return false }
             selectedAutonomousRunID = id
@@ -775,6 +781,7 @@ final class AppModel {
         continuations[sessionID] = nil
         recentProjectPrompts[sessionID] = nil
         if lastRunFailure?.sessionID == sessionID { lastRunFailure = nil }
+        usageLimits.forget(.session(sessionID))
         if selectedSessionID == sessionID { selectedSessionID = nil }
     }
 
@@ -1402,10 +1409,10 @@ final class AppModel {
                 }
                 outputText = output.text
                 status = "Response finished."
+                noteRunSucceeded(session, usedSubscription: apiRequest == nil)
                 changes.drafts.draft(for: session.id).clearRunRequest(ifStill: promptValue)
             } catch {
-                errorMessage = error.localizedDescription
-                noteRunFailure(sessionID: session.id, error: error)
+                reportRunFailure(of: session, error: error)
                 status = "Run ended."
             }
         }
@@ -1494,13 +1501,13 @@ final class AppModel {
                         }
                     }
                     outputText = output.text
+                    noteRunSucceeded(session)
                 }
                 changes.drafts.draft(for: session.id).clearRunRequest(ifStill: promptValue)
                 status = session.provider == .local ? "The Local model changes are ready; review the full file diff." : "The CLI reported the change run finished; review the full file diff."
                 succeeded = true
             } catch {
-                errorMessage = error.localizedDescription
-                noteRunFailure(sessionID: session.id, error: error)
+                reportRunFailure(of: session, error: error)
                 status = "The change run ended."
             }
         }
@@ -1567,8 +1574,7 @@ final class AppModel {
                 status = "The Local fix is ready; review the full file diff and verify it again."
                 succeeded = true
             } catch {
-                errorMessage = error.localizedDescription
-                noteRunFailure(sessionID: session.id, error: error)
+                reportRunFailure(of: session, error: error)
                 status = "The Local fix ended."
             }
         }
@@ -1625,6 +1631,7 @@ final class AppModel {
                         self?.status = message
                     }
                 }
+                noteRunSucceeded(session)
                 guard selectedSessionID == session.id else {
                     changes.keepDraft(draft, fieldsAtStart: fieldsAtStart, for: session.id)
                     status = "The drafted plan is ready. Select its session again to see it in the plan form."
@@ -1632,7 +1639,7 @@ final class AppModel {
                 }
                 changes.receiveDraft(draft, fieldsAtStart: fieldsAtStart)
             } catch {
-                errorMessage = error.localizedDescription
+                reportRunFailure(of: session, error: error)
                 status = "Drafting the plan ended."
             }
         }

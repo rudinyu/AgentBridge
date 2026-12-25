@@ -44,37 +44,52 @@ public enum ProviderOutputParser {
     /// the user sees why instead of only an exit code. It is redacted and short;
     /// the error event the CLI wrote comes first, then its last error-output line.
     public static func failureDetail(provider: AgentProvider, standardOutput: Data, standardError: Data) -> String? {
+        (lastReportedError(provider: provider, standardOutput: standardOutput) ?? lastErrorOutputLine(standardError))
+            .flatMap(sanitizedDetail)
+    }
+
+    /// The JSON events in the output; other lines are left out.
+    static func events(in standardOutput: Data) -> [[String: Any]] {
+        guard let text = String(data: standardOutput, encoding: .utf8) else { return [] }
+        return text.split(whereSeparator: \Character.isNewline).compactMap {
+            try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+        }
+    }
+
+    /// The message of the last error event, as the CLI wrote it. Text of the
+    /// assistant or a tool is never one.
+    static func lastReportedError(provider: AgentProvider, standardOutput: Data) -> String? {
         var detail: String?
-        if let text = String(data: standardOutput, encoding: .utf8) {
-            for line in text.split(whereSeparator: \Character.isNewline) {
-                guard let data = String(line).data(using: .utf8),
-                      let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let type = event["type"] as? String else { continue }
-                switch (provider, type) {
-                case (.codex, "error"), (.codex, "turn_error"):
-                    if let message = event["message"] as? String { detail = message }
-                case (.codex, "turn.failed"):
-                    if let error = event["error"] as? [String: Any], let message = error["message"] as? String { detail = message }
-                case (.claude, "result") where event["is_error"] as? Bool == true:
-                    if let message = event["result"] as? String {
-                        detail = message
-                    } else if let errors = event["errors"] as? [String], let first = errors.first {
-                        detail = first
-                    }
-                case (.claude, "error"):
-                    if let message = event["message"] as? String { detail = message }
-                default:
-                    continue
+        for event in events(in: standardOutput) {
+            guard let type = event["type"] as? String else { continue }
+            switch (provider, type) {
+            case (.codex, "error"), (.codex, "turn_error"):
+                if let message = event["message"] as? String { detail = message }
+            case (.codex, "turn.failed"):
+                if let error = event["error"] as? [String: Any], let message = error["message"] as? String { detail = message }
+            case (.claude, "result") where event["is_error"] as? Bool == true:
+                if let message = event["result"] as? String {
+                    detail = message
+                } else if let errors = event["errors"] as? [String], let first = errors.first {
+                    detail = first
                 }
+            case (.claude, "error"):
+                if let message = event["message"] as? String { detail = message }
+            default:
+                continue
             }
         }
-        if detail?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
-            detail = String(decoding: standardError, as: UTF8.self)
-                .split(whereSeparator: \Character.isNewline)
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .last { !$0.isEmpty }
-        }
-        guard let detail else { return nil }
+        return detail?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true ? nil : detail
+    }
+
+    static func lastErrorOutputLine(_ standardError: Data) -> String? {
+        String(decoding: standardError, as: UTF8.self)
+            .split(whereSeparator: \Character.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .last { !$0.isEmpty }
+    }
+
+    static func sanitizedDetail(_ detail: String) -> String? {
         let cleaned = OutputRedactor.redact(detail)
             .unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) || $0 == " " }
             .reduce(into: "") { $0.unicodeScalars.append($1) }

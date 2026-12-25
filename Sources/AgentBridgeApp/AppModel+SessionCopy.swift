@@ -77,14 +77,15 @@ extension AppModel {
     }
 
     /// Records a run the provider CLI failed, such as one whose model it
-    /// rejected, so the error alert can offer another model. Other errors, such
-    /// as a limit or a cancellation, are not about the model.
-    func noteRunFailure(sessionID: UUID, error: Error) {
-        guard case AgentBridgeError.providerFailed = error else {
-            lastRunFailure = nil
-            return
+    /// rejected, so the error alert can offer another model. A provider's usage
+    /// limit counts, as it can be that of one model. Other errors, such as a local
+    /// limit or a cancellation, are not about the model. `message` is what the
+    /// alert shows, if not the error's own text.
+    func noteRunFailure(sessionID: UUID, error: Error, shownAs message: String? = nil) {
+        switch error as? AgentBridgeError {
+        case .providerFailed, .usageLimitReached: lastRunFailure = (sessionID, message ?? error.localizedDescription)
+        default: lastRunFailure = nil
         }
-        lastRunFailure = (sessionID, error.localizedDescription)
     }
 
     /// Creates the session the draft describes and opens it. A read-only

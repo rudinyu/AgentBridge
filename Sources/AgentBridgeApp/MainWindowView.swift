@@ -3,11 +3,26 @@ import AgentBridgeCore
 import Combine
 import SwiftUI
 
+/// The memory panel's quick continue section, which the usage-limit banner can show.
+@MainActor
+@Observable
+final class QuickContinueSection {
+    var isExpanded = false
+    /// Counted, so that a request made while the section is already open is noticed too.
+    private(set) var showRequests = 0
+
+    func show() {
+        isExpanded = true
+        showRequests += 1
+    }
+}
+
 struct MainWindowView: View {
     @Bindable var model: AppModel
     @State var mainArea: MainArea = .chats
     @State var isProjectSidebarVisible = true
     @State var isProjectConfigurationExpanded = false
+    @State var quickContinue = QuickContinueSection()
     @State var contextPreview: ContextCompressionPreview?
     @State var contextPreviewSettings: LocalModelSettings?
     @State var isShowingContextPreview = false
@@ -123,6 +138,7 @@ struct MainWindowView: View {
             guard (notification.object as? TerminalModel) === model.terminal else { return }
             selectMainArea(.conversation)
         }
+        .onChange(of: visibleRunTarget, initial: true) { _, target in model.usageLimits.visibleTarget = target }
         .onChange(of: model.openedFinishedWork) { _, _ in showOpenedFinishedWork() }
         .onAppear {
             model.refresh()
@@ -253,12 +269,22 @@ struct MainWindowView: View {
         }
     }
 
+    /// The session or chat whose conversation, and so whose usage-limit banner, is shown.
+    private var visibleRunTarget: WorkNotificationTarget? {
+        switch mainArea {
+        case .chats: model.chats.selectedDiscussionID.map { .chat($0) }
+        case .conversation: model.selectedSessionID.map { .session($0) }
+        case .autonomous, .extensions: nil
+        }
+    }
+
     /// Switches to the area that shows the work a clicked notification opened.
     private func showOpenedFinishedWork() {
         guard let target = model.openedFinishedWork else { return }
         model.openedFinishedWork = nil
         switch target {
         case .session: selectMainArea(.conversation, focusProjectConversation: true)
+        case .chat: selectMainArea(.chats)
         case .autonomousRun: selectMainArea(.autonomous)
         }
     }

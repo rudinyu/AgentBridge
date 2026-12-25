@@ -6,6 +6,12 @@
 
 - **CI results of a pull request.** After AgentBridge opened a pull request, **Check CI Results** in **Changes** reads its CI checks once with `gh` and lists them, failures first. It says when the pull request is merged or closed, or when its newest commit is not the one AgentBridge pushed; an unknown state, a cancelled check or no checks at all never count as passed. **Show Failing Log…** shows the part of a failed GitHub Actions log that says what went wrong, with secrets of known forms redacted, for you to edit and add after your own text in **What should change?**. Nothing is polled, run, sent to a model or pushed, and log text is not written to the activity log. Fixing a failure is a new plan, run and verification, and applying it goes to a new branch and a new pull request.
 - `agentbridge changes checks SESSION-ID [--failed-log]` prints the same results and logs.
+- **Help when a subscription limit is used up.** When a Codex or Claude run, change run, drafted plan or chat turn fails because the account's subscription usage limit is reached, its session or chat now says so, with the account, the CLI's own words and the reset time when the CLI gave one. **Continue in another provider…** opens **Quick continue in another provider**, and **Remind me when it resets** sets one macOS notification per account, which names only the provider and the repository folder. Nothing switches or runs again by itself. Spend limits, credits, rate limits and overloaded servers are still shown as ordinary errors, and paid Claude API calls are unchanged. The CLI tool prints the same message and the reset time.
+
+### Fixed
+
+- Opening the sections of **Shared Project Memory** in a small window no longer pushes the window's header and activity timeline out of view. The panel scrolls when there is no room for all of it.
+- The window could stop responding when a chat or project conversation changed while an assistive app, such as VoiceOver, was reading it, for example after a failed message. The transcripts now show the last 20 turns, with **Show earlier messages** for the ones before.
 
 ## 0.23.0 — 2026-12-24
 
