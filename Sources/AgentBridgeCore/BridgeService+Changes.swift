@@ -140,7 +140,11 @@ extension BridgeService {
     }
 
     @discardableResult
-    public func acceptChanges(sessionID: UUID, partiallyShownFilesConfirmedDigest: String? = nil) async throws -> SessionRecord {
+    public func acceptChanges(
+        sessionID: UUID,
+        partiallyShownFilesConfirmedDigest: String? = nil,
+        reviewedDiffDigest: String? = nil
+    ) async throws -> SessionRecord {
         let lease = try store.acquireRunLease(for: sessionID)
         defer { withExtendedLifetime(lease) {} }
         var session = try loadSession(sessionID)
@@ -148,6 +152,7 @@ extension BridgeService {
         try requireSuccessfulChangeVerification(session)
         let diff = try await workspaceManager.diff(for: session)
         try requireSuccessfulChangeVerification(session, diff: diff)
+        try requireReviewedDiff(diff, reviewedDigest: reviewedDiffDigest)
         guard !diff.files.isEmpty else { throw AgentBridgeError.invalidInput("The workspace has no changes to accept.") }
         try requirePartiallyShownFilesConfirmed(diff, confirmedDigest: partiallyShownFilesConfirmedDigest, sessionID: sessionID)
         session.changesAcceptedAt = Date()
@@ -165,7 +170,8 @@ extension BridgeService {
     public func applyChangesToLocalBranch(
         sessionID: UUID,
         branchName: String,
-        partiallyShownFilesConfirmedDigest: String? = nil
+        partiallyShownFilesConfirmedDigest: String? = nil,
+        reviewedDiffDigest: String? = nil
     ) async throws -> BranchApplyResult {
         let lease = try store.acquireRunLease(for: sessionID)
         defer { withExtendedLifetime(lease) {} }
@@ -175,6 +181,7 @@ extension BridgeService {
         do {
             let currentDiff = try await workspaceManager.diff(for: session)
             try requireSuccessfulChangeVerification(session, diff: currentDiff)
+            try requireReviewedDiff(currentDiff, reviewedDigest: reviewedDiffDigest)
             try requirePartiallyShownFilesConfirmed(currentDiff, confirmedDigest: partiallyShownFilesConfirmedDigest, sessionID: sessionID)
             let result = try await workspaceManager.applyVerifiedChangesToLocalBranch(
                 for: session,
@@ -223,6 +230,15 @@ extension BridgeService {
               session.policy.accessMode == .isolatedChanges,
               !session.policy.workspaceReadOnly else {
             throw AgentBridgeError.sessionMismatch("Create an isolated-change session; read-only and native interactive sessions do not run this operation.")
+        }
+    }
+
+    /// The App passes the digest of the diff on screen. Another process can change
+    /// and verify the workspace again before the action starts, and that result was
+    /// not reviewed.
+    private func requireReviewedDiff(_ diff: WorkspaceChangeDiff, reviewedDigest: String?) throws {
+        guard reviewedDigest == nil || reviewedDigest == diff.digest else {
+            throw AgentBridgeError.invalidInput("The changes are no longer the ones that were shown. Review the current diff and try again.")
         }
     }
 

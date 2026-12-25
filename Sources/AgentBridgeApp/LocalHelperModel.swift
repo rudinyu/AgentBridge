@@ -250,11 +250,13 @@ final class LocalHelperModel {
 
     func explainFailure(session: SessionRecord, result: VerificationResult) {
         let failure = LocalHelperVerificationFailure(result: result, workspacePath: session.workspacePath)
-        let diff = app.changes.changeDiff(for: session.id)
         let key = LocalHelperFill.failureKey(result)
+        let shownDiff = app.changes.changeDiff(for: session.id)
         failureExplanation = nil
-        run(.explainFailure, sessionID: session.id, operation: { service, cancellation in
-            try await service.explainVerificationFailureWithLocalModel(sessionID: session.id, failure: failure, diff: diff, cancellation: cancellation)
+        run(.explainFailure, sessionID: session.id, operation: { [weak self] service, cancellation in
+            var diff = shownDiff
+            if diff == nil { diff = try await self?.loadedDiff(for: session.id, cancellation: cancellation) }
+            return try await service.explainVerificationFailureWithLocalModel(sessionID: session.id, failure: failure, diff: diff, cancellation: cancellation)
         }, onDraft: { [weak self] text in
             self?.failureExplanation = LocalHelperFill.Answer(sessionID: session.id, key: key, text: text)
         })
@@ -385,6 +387,15 @@ final class LocalHelperModel {
         return answer.text
     }
 
+    /// The session's diff on screen, once a load in progress has ended. Without one
+    /// Core reads the diff itself, which needs the lease that load holds.
+    private func loadedDiff(for sessionID: UUID, cancellation: CancellationFlag? = nil) async throws -> WorkspaceChangeDiff? {
+        if app.changes.changeDiff(for: sessionID) == nil {
+            try await app.waitForChangeDiff(of: sessionID, cancellation: cancellation)
+        }
+        return app.changes.changeDiff(for: sessionID)
+    }
+
     // MARK: Previews
 
     /// What a task would send now, for the "What will be sent" disclosure. Sends nothing.
@@ -398,12 +409,12 @@ final class LocalHelperModel {
             return try await service.localHelperFailurePreview(
                 sessionID: session.id,
                 failure: LocalHelperVerificationFailure(result: result, workspacePath: session.workspacePath),
-                diff: app.changes.changeDiff(for: session.id)
+                diff: try await loadedDiff(for: session.id)
             )
         case .handoffSummary:
             return try await service.localHelperHandoffPreview(sessionID: session.id)
         case .changeSummary:
-            return try await service.localHelperChangeSummaryPreview(sessionID: session.id, diff: app.changes.changeDiff(for: session.id))
+            return try await service.localHelperChangeSummaryPreview(sessionID: session.id, diff: try await loadedDiff(for: session.id))
         }
     }
 
