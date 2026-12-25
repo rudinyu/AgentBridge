@@ -287,8 +287,8 @@ public final class ProviderAdapter: Sendable {
         let result = try await runner.run(spec, cancellation: cancellation)
         if result.timedOut { throw AgentBridgeError.processTimedOut }
         if result.wasCancelled { throw AgentBridgeError.processCancelled }
-        guard result.exitCode == 0 else { throw Self.cliFailure(provider: provider, result: result) }
-        let parsed = try ProviderOutputParser.parse(provider: provider, data: result.standardOutput, truncated: result.outputWasTruncated)
+        // A paid call is billed by use and has no subscription limit to wait for.
+        let parsed = try Self.confirmedOutput(provider: provider, result: result, usesSubscription: apiBudgetUSD == nil)
         let output = stateless
             ? ProviderOutput(text: parsed.text, providerSessionID: nil, actualCostUSD: parsed.actualCostUSD, tokenUsage: parsed.tokenUsage)
             : parsed
@@ -364,8 +364,7 @@ public final class ProviderAdapter: Sendable {
         let result = try await runner.run(spec, cancellation: cancellation)
         if result.timedOut { throw AgentBridgeError.processTimedOut }
         if result.wasCancelled { throw AgentBridgeError.processCancelled }
-        guard result.exitCode == 0 else { throw Self.cliFailure(provider: provider, result: result) }
-        return (result, try ProviderOutputParser.parse(provider: provider, data: result.standardOutput, truncated: result.outputWasTruncated))
+        return (result, try Self.confirmedOutput(provider: provider, result: result))
     }
 
     public func runChanges(
@@ -436,8 +435,26 @@ public final class ProviderAdapter: Sendable {
         let result = try await runner.run(spec, cancellation: cancellation)
         if result.timedOut { throw AgentBridgeError.processTimedOut }
         if result.wasCancelled { throw AgentBridgeError.processCancelled }
-        guard result.exitCode == 0 else { throw Self.cliFailure(provider: provider, result: result) }
-        return (result, try ProviderOutputParser.parse(provider: provider, data: result.standardOutput, truncated: result.outputWasTruncated))
+        return (result, try Self.confirmedOutput(provider: provider, result: result))
+    }
+
+    /// The output of a run that succeeded. A run that did not is checked for a
+    /// used-up usage limit first, also after exit code 0: Claude can end with 0
+    /// and mark only its result as an error.
+    private static func confirmedOutput(provider: AgentProvider, result: ProcessResult, usesSubscription: Bool = true) throws -> ProviderOutput {
+        do {
+            guard result.exitCode == 0 else { throw cliFailure(provider: provider, result: result) }
+            return try ProviderOutputParser.parse(provider: provider, data: result.standardOutput, truncated: result.outputWasTruncated)
+        } catch {
+            if usesSubscription, let limit = UsageLimitDetector.detect(
+                provider: provider,
+                standardOutput: result.standardOutput,
+                standardError: result.standardError
+            ) {
+                throw AgentBridgeError.usageLimitReached(limit)
+            }
+            throw error
+        }
     }
 
     /// Includes what the CLI said, such as a rejected model name, because the exit

@@ -4,18 +4,21 @@ import Foundation
 import Observation
 import UserNotifications
 
-/// What a finished-work notification opens when clicked.
-enum WorkNotificationTarget: Equatable, Sendable {
+/// What a finished-work notification or a usage-limit reminder opens when clicked.
+enum WorkNotificationTarget: Hashable, Sendable {
     case session(UUID)
+    case chat(UUID)
     case autonomousRun(UUID)
 
     private static let sessionKey = "agentBridgeSessionID"
+    private static let chatKey = "agentBridgeChatID"
     private static let autonomousRunKey = "agentBridgeAutonomousRunID"
 
     /// Only IDs go into `userInfo`; they say nothing about the work itself.
     var userInfo: [String: String] {
         switch self {
         case .session(let id): [Self.sessionKey: id.uuidString]
+        case .chat(let id): [Self.chatKey: id.uuidString]
         case .autonomousRun(let id): [Self.autonomousRunKey: id.uuidString]
         }
     }
@@ -25,6 +28,8 @@ enum WorkNotificationTarget: Equatable, Sendable {
     init?(userInfo: [AnyHashable: Any]) {
         if let raw = userInfo[Self.sessionKey] as? String, let id = UUID(uuidString: raw) {
             self = .session(id)
+        } else if let raw = userInfo[Self.chatKey] as? String, let id = UUID(uuidString: raw) {
+            self = .chat(id)
         } else if let raw = userInfo[Self.autonomousRunKey] as? String, let id = UUID(uuidString: raw) {
             self = .autonomousRun(id)
         } else {
@@ -230,11 +235,19 @@ final class WorkNotifier {
     }
 }
 
-/// Routes clicks on notifications to `WorkNotifier`. Set once at app start;
-/// `willPresent` is left out so notifications still stay hidden while the app
-/// is frontmost, as usage alerts always have.
+/// Routes clicks on notifications to `WorkNotifier`. Set once at app start.
 final class WorkNotificationDelegate: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
     static let shared = WorkNotificationDelegate()
+
+    /// The user asked to be told at the reset, so only that reminder also shows
+    /// while the app is frontmost. Finished work and usage alerts stay hidden then.
+    static func foregroundPresentation(forIdentifier identifier: String) -> UNNotificationPresentationOptions {
+        UsageLimitReminder.profileID(fromIdentifier: identifier) == nil ? [] : [.banner, .list, .sound]
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        Self.foregroundPresentation(forIdentifier: notification.request.identifier)
+    }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let target = WorkNotificationTarget(userInfo: response.notification.request.content.userInfo)

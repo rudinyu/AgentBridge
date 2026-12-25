@@ -46,15 +46,6 @@ struct DiscussionChatView: View {
         return model.profileAllowsSharedMemory(provider: discussion.provider, profileID: discussion.accountProfileID)
     }
 
-    private func isSourceProfileCurrentlyConsented(_ turn: DiscussionTurn) -> Bool {
-        turn.sourceSharedMemoryConsent && turn.isShareable
-            && model.profileAllowsSharedMemory(provider: turn.provider, profileID: turn.accountProfileID)
-    }
-
-    private func turnIsShareable(_ turn: DiscussionTurn) -> Bool {
-        currentProfileAllowsSharing && isSourceProfileCurrentlyConsented(turn)
-    }
-
     init(model: AppModel, discussionID: UUID, onOpenProject: @escaping (SessionRecord) -> Void) {
         self.model = model
         self.discussionID = discussionID
@@ -67,7 +58,12 @@ struct DiscussionChatView: View {
                 VStack(spacing: 12) {
                     header(discussion)
                     contextNotice(discussion)
-                    transcript(discussion)
+                    DiscussionTranscript(model: model, discussionID: discussionID)
+                        // A new one per chat, so each starts with its recent turns.
+                        .id(discussionID)
+                    if let notice = model.usageLimits.notice(for: discussion) {
+                        UsageLimitBanner(model: model, target: .chat(discussion.id), notice: notice)
+                    }
                     composer(discussion)
                 }
             } else {
@@ -224,116 +220,6 @@ struct DiscussionChatView: View {
             Label("This transcript was shortened to stay within the local storage limit.", systemImage: "text.badge.minus")
                 .font(.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func transcript(_ discussion: DiscussionRecord) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    if discussion.turns.isEmpty {
-                        ContentUnavailableView(
-                            "What would you like to discuss?",
-                            systemImage: "bubble.left",
-                            description: Text("This conversation is independent of any Git project. You can review a handoff before creating or linking a project.")
-                        )
-                        .frame(maxWidth: .infinity, minHeight: 230)
-                    }
-                    ForEach(discussion.turns) { turn in
-                        turnBubble(turn)
-                    }
-                    if isBusy, let progress = model.chats.discussionProgress[discussion.id], !progress.isEmpty {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text(model.localized(progress))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 12)
-                        .id("discussion-progress")
-                    }
-                    Color.clear.frame(height: 1).id("discussion-bottom")
-                }
-                .padding(.vertical, 8)
-            }
-            .onChange(of: discussion.turns.count) { _, _ in
-                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("discussion-bottom", anchor: .bottom) }
-            }
-            .onChange(of: discussion.updatedAt) { _, _ in
-                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("discussion-bottom", anchor: .bottom) }
-            }
-            .onChange(of: model.chats.discussionProgress[discussion.id]) { _, value in
-                if value != nil {
-                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("discussion-bottom", anchor: .bottom) }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func turnBubble(_ turn: DiscussionTurn) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
-                Spacer(minLength: 80)
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Text("You").font(.caption.weight(.semibold))
-                        Spacer()
-                        Text(model.formattedDate(turn.timestamp, date: .omitted, time: .shortened))
-                            .font(.caption2).foregroundStyle(.tertiary)
-                    }
-                    if !turn.attachments.isEmpty {
-                        attachedImages(turn)
-                    }
-                    Text(turn.userText)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Label(
-                        turnIsShareable(turn) ? "Available for future context and handoff" : "Transcript only",
-                        systemImage: turnIsShareable(turn) ? "arrow.triangle.2.circlepath" : "lock"
-                    )
-                    .font(.caption2).foregroundStyle(.secondary)
-                }
-                .padding(12)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
-            }
-
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Text(model.localizedFormat(
-                            "%@ · %@",
-                            turn.provider.rawValue.capitalized,
-                            model.profileName(for: turn.provider, profileID: turn.accountProfileID)
-                        ))
-                            .font(.caption.weight(.semibold))
-                        Spacer()
-                    }
-                    if let assistantText = turn.assistantText {
-                        MarkdownView(text: assistantText)
-                    } else if isBusy, discussion?.turns.last?.id == turn.id {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text("Waiting for the response…").foregroundStyle(.secondary)
-                        }
-                    } else {
-                        Label("No completed response was saved for this turn.", systemImage: "exclamationmark.circle")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(12)
-                .background(.quaternary.opacity(0.54), in: RoundedRectangle(cornerRadius: 12))
-                Spacer(minLength: 80)
-            }
-        }
-    }
-
-    private func attachedImages(_ turn: DiscussionTurn) -> some View {
-        HStack(spacing: 6) {
-            ForEach(turn.attachments) { attachment in
-                if let url = model.chats.attachmentURL(discussionID: discussionID, attachment: attachment) {
-                    StoredImageThumbnail(url: url)
-                }
-            }
         }
     }
 

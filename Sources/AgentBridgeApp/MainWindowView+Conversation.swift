@@ -9,14 +9,16 @@ extension MainWindowView {
                 conversationHeader(session)
                 memoryPanel(session)
                 if session.policy.accessMode == .isolatedChanges {
+                    usageLimitBanner(session)
                     changeWorkflowPanel(session)
                     activityTimeline
                 } else if session.provider == .local {
-                    chatTimeline
+                    ProjectTranscript(model: model).id(session.id)
                     composer(session)
                     activityTimeline
                 } else if session.policy.accessMode == .readOnly {
-                    chatTimeline
+                    ProjectTranscript(model: model).id(session.id)
+                    usageLimitBanner(session)
                     composer(session)
                     activityTimeline
                 } else {
@@ -29,6 +31,15 @@ extension MainWindowView {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The quick continue section may be closed or scrolled out of sight above, so its
+    /// button asks the memory panel to open it and scroll to it.
+    @ViewBuilder
+    private func usageLimitBanner(_ session: SessionRecord) -> some View {
+        if let notice = model.usageLimits.notice(for: session) {
+            UsageLimitBanner(model: model, target: .session(session.id), notice: notice) { quickContinue.show() }
+        }
     }
 
     func conversationHeader(_ session: SessionRecord) -> some View {
@@ -79,8 +90,26 @@ extension MainWindowView {
         .background(.quaternary.opacity(0.42), in: RoundedRectangle(cornerRadius: 10))
     }
 
+    /// The open sections can be taller than the window, so the panel scrolls once the
+    /// parts below it are down to their smallest size.
     func memoryPanel(_ session: SessionRecord) -> some View {
-        GroupBox {
+        ScrollViewReader { proxy in
+            GroupBox { memoryPanelContent(session) }
+                .onChange(of: quickContinue.showRequests) { _, _ in
+                    // Once the opened section has its height; before, it cannot scroll that far.
+                    DispatchQueue.main.async {
+                        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.quickContinueID, anchor: .top) }
+                    }
+                }
+        }
+        // Before the usage-limit banner, which has priority 1.
+        .layoutPriority(2)
+    }
+
+    private static let quickContinueID = "quick-continue"
+
+    private func memoryPanelContent(_ session: SessionRecord) -> some View {
+        ShrinkingScrollView(minHeight: 110) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Label("Shared Project Memory", systemImage: "brain.head.profile")
@@ -134,7 +163,7 @@ extension MainWindowView {
                     }
                     .padding(.top, 5)
                 }
-                DisclosureGroup("Quick continue in another provider") {
+                DisclosureGroup("Quick continue in another provider", isExpanded: $quickContinue.isExpanded) {
                     VStack(alignment: .leading, spacing: 7) {
                         Text("Quick continuation does not call the source model or API, so it works when the source provider quota is exhausted. Select a target provider and account, and allow shared project memory for that account. Optional handoff details can be skipped; AgentBridge will create a conservative prompt locally without asking either model. Managed AgentBridge App and CLI chats load the saved entry only with bound-account consent. Native Codex and Claude TUI require manual copy and paste, and their transcripts are not read.")
                             .font(.caption2).foregroundStyle(.secondary)
@@ -233,6 +262,7 @@ extension MainWindowView {
                     }
                     .padding(.top, 5)
                 }
+                .id(Self.quickContinueID)
                 DisclosureGroup("Explicit handoff to another commit") {
                     VStack(alignment: .leading, spacing: 7) {
                         Text("Only the App chat turns and notes you select are copied. The target session’s bound account must allow shared memory. The handoff records its source and target commits and is added to the target prompt as explicit untrusted historical context.")
@@ -311,6 +341,7 @@ extension MainWindowView {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Ordered, redacted audit events. Progress, responses, and claims show what the underlying CLI reported; verification includes the process exit code and elapsed time.")
                     .font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 if model.events.isEmpty {
                     Text("No activity recorded yet.").font(.caption).foregroundStyle(.secondary)
                 } else {
@@ -373,57 +404,6 @@ extension MainWindowView {
         }
     }
 
-    var chatTimeline: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if let turns = model.memorySnapshot?.turns, !turns.isEmpty {
-                        ForEach(turns) { turn in
-                            messageBubble(label: model.localized("You"), text: turn.userText, alignment: .trailing, color: Color.accentColor.opacity(0.12), id: "user-\(turn.id)")
-                            messageBubble(label: turn.provider.rawValue.capitalized, text: turn.assistantText, alignment: .leading, color: Color(nsColor: .controlBackgroundColor), id: "assistant-\(turn.id)", rendersMarkdown: true)
-                        }
-                    } else {
-                        ContentUnavailableView("Start a Project Conversation", systemImage: "text.bubble", description: Text("Successfully completed conversations are saved to shared memory for this source repository and pinned commit."))
-                            .frame(maxWidth: .infinity, minHeight: 180)
-                    }
-                    if model.selectedSessionIsRunning {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text(model.localized(model.status)).font(.caption).foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .id("running-indicator")
-                    }
-                }
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity)
-            }
-            .onChange(of: model.memorySnapshot?.revision) { _, _ in
-                if let last = model.memorySnapshot?.turns.last {
-                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("assistant-\(last.id)", anchor: .bottom) }
-                }
-            }
-        }
-    }
-
-    func messageBubble(label: String, text: String, alignment: HorizontalAlignment, color: Color, id: String, rendersMarkdown: Bool = false) -> some View {
-        VStack(alignment: alignment, spacing: 4) {
-            Text(label.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-            Group {
-                if rendersMarkdown {
-                    MarkdownView(text: text)
-                } else {
-                    Text(text).textSelection(.enabled)
-                }
-            }
-                .frame(maxWidth: 720, alignment: alignment == .leading ? .leading : .trailing)
-                .padding(12)
-                .background(color, in: RoundedRectangle(cornerRadius: 12))
-        }
-        .frame(maxWidth: .infinity, alignment: alignment == .leading ? .leading : .trailing)
-        .id(id)
-    }
-
     func composer(_ session: SessionRecord) -> some View {
         let draft = model.changes.drafts.draft(for: session.id)
         return VStack(alignment: .leading, spacing: 8) {
@@ -472,13 +452,16 @@ extension MainWindowView {
             if draft.isUnreviewedHandoff {
                 Label("This handoff prompt is untrusted historical context. Review and edit it before sending.", systemImage: "exclamationmark.triangle")
                     .font(.caption2).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Text(model.localized(session.provider == .local
                 ? "Prompts and responses are stored in shared memory only after a successful turn. Context compression preserves recent turns and the exact current request."
                 : "Prompts and responses enter shared memory only after a successful completion. The key is not saved."))
                 .font(.caption2).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             Text("Unsent text is kept on this Mac, separately for each session, until you send it, clear it or remove the session.")
                 .font(.caption2).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             ReviewDraftStorageNotice(model: model, draft: draft)
                 .id(session.id)
             if session.provider == .local && model.localModelSettingsAreDirty {
@@ -488,6 +471,7 @@ extension MainWindowView {
             if session.sourceWasDirty {
                 Text("The source has uncommitted changes. This conversation's pinned workspace does not include them.")
                     .font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(12)

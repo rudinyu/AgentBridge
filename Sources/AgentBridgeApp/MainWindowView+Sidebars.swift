@@ -142,13 +142,10 @@ extension MainWindowView {
 
     func discussionRow(_ discussion: DiscussionRecord) -> some View {
         let isSelected = model.chats.selectedDiscussionID == discussion.id
-        let title = discussion.turns.first?.userText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let titleText = title.flatMap { $0.isEmpty ? nil : String($0.prefix(46)) }
-            ?? model.localized("New conversation")
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Image(systemName: discussion.provider == .codex ? "sparkle" : (discussion.provider == .local ? "desktopcomputer" : "message"))
-                Text(titleText)
+                Text(model.chats.title(of: discussion))
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
                 Spacer(minLength: 0)

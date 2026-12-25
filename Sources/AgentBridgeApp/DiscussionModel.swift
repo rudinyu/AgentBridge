@@ -50,6 +50,12 @@ final class DiscussionModel {
         discussions.first(where: { $0.id == selectedDiscussionID })
     }
 
+    /// The start of the chat's first message, or a stand-in before there is one.
+    func title(of discussion: DiscussionRecord) -> String {
+        let text = discussion.turns.first?.userText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return text.isEmpty ? app.localized("New conversation") : String(text.prefix(46))
+    }
+
     func preferredDiscussionProfileID(for provider: AgentProvider) -> UUID? {
         discussionProfilePreferences[provider]
             ?? (newDiscussionProvider == provider ? newDiscussionProfileID : nil)
@@ -332,6 +338,9 @@ final class DiscussionModel {
                 }
                 _ = self.refreshDiscussion(id: id)
                 self.discussionProgress[id] = self.app.localized("Response complete.")
+                if discussion.provider != .local {
+                    self.app.usageLimits.runSucceeded(.chat(id))
+                }
                 onCompletion(true)
             } catch {
                 let persistedDiscussion = self.refreshDiscussion(id: id)
@@ -339,7 +348,7 @@ final class DiscussionModel {
                     self.discussionProgress[id] = self.app.localized("Cancellation requested…")
                 } else {
                     self.discussionProgress[id] = error.localizedDescription
-                    self.app.errorMessage = error.localizedDescription
+                    self.app.reportTurnFailure(of: persistedDiscussion ?? discussion, profileID: discussion.accountProfileID, error: error)
                 }
                 onCompletion(false)
             }
@@ -457,6 +466,7 @@ final class DiscussionModel {
             discussionProgress[discussion.id] = nil
             discussionDrafts[discussion.id] = nil
             discussionCancellationFlags[discussion.id] = nil
+            app.usageLimits.forget(.chat(discussion.id))
             app.status = "Removed the chat. Project sessions made from it are kept."
         } catch {
             app.errorMessage = error.localizedDescription
