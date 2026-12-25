@@ -19,7 +19,8 @@ final class UsageLimitModel {
     /// Keyed by the session or chat that ran, not the one selected when it ended.
     private var notices: [WorkNotificationTarget: UsageLimitNotice] = [:]
     /// What the window shows now, set by the window. Its banner takes the place
-    /// of the error alert.
+    /// of the error alert. One is enough: each window has its own `AppModel`, so
+    /// its runs, notices and alert are its own too.
     @ObservationIgnored var visibleTarget: WorkNotificationTarget?
     var reminders: UsageLimitReminders
 
@@ -75,20 +76,22 @@ extension AppModel {
 
     /// Shows why a run of `session` failed: a used-up usage limit in the session's
     /// banner, and in the alert only when that banner is not on screen; anything
-    /// else in the alert.
+    /// else in the alert. The banner leaves an alert that is still open alone.
     func reportRunFailure(of session: SessionRecord, error: Error) {
-        errorMessage = usageLimitAlert(
+        guard let alert = usageLimitAlert(
             for: .session(session.id),
             name: URL(fileURLWithPath: session.sourceRepositoryPath).lastPathComponent,
             profileID: usageLimitProfileID(of: session),
             error: error
-        )
-        noteRunFailure(sessionID: session.id, error: error, shownAs: errorMessage)
+        ) else { return }
+        errorMessage = alert
+        noteRunFailure(sessionID: session.id, error: error, shownAs: alert)
     }
 
     /// The same for a chat; `profileID` is the account the turn was sent with.
     func reportTurnFailure(of discussion: DiscussionRecord, profileID: UUID, error: Error) {
-        errorMessage = usageLimitAlert(for: .chat(discussion.id), name: chats.title(of: discussion), profileID: profileID, error: error)
+        guard let alert = usageLimitAlert(for: .chat(discussion.id), name: chats.title(of: discussion), profileID: profileID, error: error) else { return }
+        errorMessage = alert
     }
 
     /// The alert text for a failure, or nil when the banner on screen says it. It

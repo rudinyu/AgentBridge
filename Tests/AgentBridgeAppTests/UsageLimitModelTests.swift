@@ -1,5 +1,7 @@
 import AgentBridgeCore
+import AppKit
 import Darwin
+import SwiftUI
 import UserNotifications
 import XCTest
 @testable import AgentBridgeApp
@@ -117,6 +119,69 @@ final class UsageLimitModelTests: XCTestCase {
         model.reportRunFailure(of: ran, error: failure)
         XCTAssertEqual(model.errorMessage, failure.localizedDescription)
         XCTAssertNotNil(model.usageLimits.notice(for: ran))
+    }
+
+    func testABannerLeavesAnUnreadAlertAlone() throws {
+        let ran = record(), other = record(repo: "/tmp/other")
+        let model = try makeModel([ran, other])
+        model.chats.createDiscussion(provider: .codex, profileID: codexAccount)
+        let chat = try XCTUnwrap(model.chats.selectedDiscussion)
+        let unread = AgentBridgeError.providerFailed(.codex, "CLI exit code 1.")
+        model.reportRunFailure(of: other, error: unread)
+
+        model.usageLimits.visibleTarget = .session(ran.id)
+        model.reportRunFailure(of: ran, error: limit())
+        XCTAssertNotNil(model.usageLimits.notice(for: ran))
+        XCTAssertEqual(model.errorMessage, unread.localizedDescription)
+        XCTAssertEqual(model.sessionForTryAnotherModel?.id, other.id, "The alert is still about the other session.")
+
+        model.usageLimits.visibleTarget = .chat(chat.id)
+        model.reportTurnFailure(of: chat, profileID: codexAccount, error: limit())
+        XCTAssertNotNil(model.usageLimits.notice(for: chat))
+        XCTAssertEqual(model.errorMessage, unread.localizedDescription)
+    }
+
+    // MARK: Windows
+
+    /// A window as the app makes it, with a model of its own; never on screen.
+    private func openWindow(_ model: AppModel) async throws -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1160, height: 780), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: MainWindowView(model: model, mainArea: .conversation))
+        host.sizingOptions = []
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        try await waitUntil { model.usageLimits.visibleTarget != nil }
+        return window
+    }
+
+    func testEachWindowKnowsOnlyWhatItShows() async throws {
+        let ran = record(), other = record(repo: "/tmp/other")
+        let first = try makeModel([ran, other]), second = try makeModel([ran, other])
+        selectSession(ran.id, in: first)
+        selectSession(other.id, in: second)
+        let firstWindow = try await openWindow(first)
+        let secondWindow = try await openWindow(second)
+        defer { firstWindow.contentView = nil }
+
+        // The window opened last does not count for the first one's banner.
+        first.reportRunFailure(of: ran, error: limit())
+        XCTAssertNil(first.errorMessage)
+        second.reportRunFailure(of: ran, error: limit())
+        XCTAssertNotNil(second.errorMessage)
+
+        // Nor does it take the first one's away by closing.
+        secondWindow.contentView = nil
+        secondWindow.close()
+        try await Task.sleep(nanoseconds: 200_000_000)
+        first.reportRunFailure(of: ran, error: limit())
+        XCTAssertNil(first.errorMessage)
+
+        // On another screen there is no banner, so the alert is needed.
+        first.openedFinishedWork = .autonomousRun(UUID())
+        try await waitUntil { first.usageLimits.visibleTarget == nil }
+        first.reportRunFailure(of: ran, error: limit())
+        XCTAssertNotNil(first.errorMessage)
     }
 
     func testANoticeGoesWithSuccessDismissalAndRemoval() throws {
