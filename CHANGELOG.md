@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- In an isolated-changes session, **Draft plan**, running, verifying, approving and the other actions no longer fail with "This session is already running in another window or terminal" when the window is only loading the session's diff. They wait for it to finish, and can be cancelled meanwhile where they could be before. A session that is really in use elsewhere is still refused at once.
+- **Accept this verified diff** and **Apply to branch** are refused when the changes are no longer the ones on screen, even if the new ones were verified from a terminal.
+
 ## 0.24.0 — 2026-12-25
 
 ### Added

@@ -10,6 +10,9 @@ extension AppModel {
         if hasActiveRun(for: session.id) || session.status == .running {
             return "Stop the session before removing it."
         }
+        if sessionsWithAction.contains(session.id) {
+            return "This session already has work in progress."
+        }
         let workspace = URL(fileURLWithPath: session.workspacePath).standardizedFileURL.path
         // The running process counts too: it may belong to a launch the panel
         // no longer shows.
@@ -54,11 +57,19 @@ extension AppModel {
             errorMessage = blocker
             return
         }
+        guard beginSessionAction(on: preview.sessionID) else {
+            errorMessage = "This session already has work in progress."
+            return
+        }
         isRemovingSession = true
         Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.isRemovingSession = false }
+            defer {
+                self.endSessionAction(on: preview.sessionID)
+                self.isRemovingSession = false
+            }
             do {
+                try await self.waitForChangeDiff(of: preview.sessionID)
                 let outcome = try await service.removeSession(sessionID: preview.sessionID, reviewed: preview)
                 self.forgetRemovedSession(preview.sessionID)
                 self.refresh()

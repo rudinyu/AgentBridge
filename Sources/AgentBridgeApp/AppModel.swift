@@ -140,6 +140,16 @@ final class AppModel {
     /// Sessions asked for their diff while their loader was running; the loader
     /// loads once more for them, so the shown diff is not stale.
     @ObservationIgnored private var changeDiffReloadsRequested: Set<UUID> = []
+    /// Sessions whose diff this window is reading, or is about to: the part of a
+    /// loader's time in which it holds the session's run lease.
+    @ObservationIgnored private var changeDiffReads: Set<UUID> = []
+    /// Sessions a short action, such as approving a plan, is being done on. No
+    /// diff load starts for them, as both need the session's run lease.
+    private(set) var sessionsWithAction: Set<UUID> = []
+    /// Tests replace this to answer when they choose.
+    @ObservationIgnored var readChangeDiff: @MainActor (BridgeService, UUID) async throws -> WorkspaceChangeDiff = {
+        try await $0.changesDiff(sessionID: $1)
+    }
     /// How many change-diff loads have started, for tests.
     @ObservationIgnored private(set) var changeDiffLoadCount = 0
     /// What removing a session would delete, while the user decides.
@@ -396,7 +406,7 @@ final class AppModel {
         !hasActiveAutonomousWorkflow
             && !extensions.isTestingMCPRuntime
             && activeRunFlags.count < 3
-            && selectedSession.map { activeRunFlags[$0.id] == nil } == true
+            && selectedSession.map { !sessionIsInUse($0.id) } == true
     }
 
     var isClaudeAPIRunContext: Bool {
@@ -726,7 +736,12 @@ final class AppModel {
     /// took, at least half a second. A slow diff then holds the lease at most
     /// about half the time, instead of back to back as every refresh asks again,
     /// which would leave other work on the session little chance to start.
+    ///
+    /// The user's own actions need the lease too, so they wait for a load that is
+    /// reading (`waitForChangeDiff`), and none starts until they are done.
     private func refreshChangeDiffIfNeeded(for selectedSessionID: UUID) {
+        // What is shown stays; the action asks again when it is done.
+        guard !sessionsWithAction.contains(selectedSessionID) else { return }
         guard changeDiffIsWanted(for: selectedSessionID) else {
             changes.clearChangeDiff()
             changeDiffReloadsRequested.remove(selectedSessionID)
@@ -737,13 +752,18 @@ final class AppModel {
             return
         }
         changeDiffLoadsInFlight.insert(selectedSessionID)
+        changeDiffReads.insert(selectedSessionID)
         Task { @MainActor [weak self] in
-            defer { self?.changeDiffLoadsInFlight.remove(selectedSessionID) }
+            defer {
+                self?.changeDiffReads.remove(selectedSessionID)
+                self?.changeDiffLoadsInFlight.remove(selectedSessionID)
+            }
             while let self, let service = self.service, self.changeDiffIsWanted(for: selectedSessionID) {
+                self.changeDiffReads.insert(selectedSessionID)
                 self.changeDiffLoadCount += 1
                 let started = Date()
                 do {
-                    let diff = try await service.changesDiff(sessionID: selectedSessionID)
+                    let diff = try await self.readChangeDiff(service, selectedSessionID)
                     if self.selectedSessionID == selectedSessionID {
                         self.readSucceeded(.changeDiff, for: selectedSessionID)
                         self.changes.showChangeDiff(diff, for: selectedSessionID)
@@ -756,6 +776,7 @@ final class AppModel {
                         self.changes.changeDiffFailed(for: selectedSessionID)
                     }
                 }
+                self.changeDiffReads.remove(selectedSessionID)
                 guard self.changeDiffReloadsRequested.remove(selectedSessionID) != nil else { return }
                 let pause = max(Self.minimumChangeDiffReloadPause, Date().timeIntervalSince(started))
                 try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
@@ -766,12 +787,70 @@ final class AppModel {
     private static let minimumChangeDiffReloadPause: TimeInterval = 0.5
 
     /// Whether `sessionID` is selected and its diff can be loaded now: an
-    /// isolated-changes session that is not running.
+    /// isolated-changes session that nothing in this window is using.
     private func changeDiffIsWanted(for sessionID: UUID) -> Bool {
         selectedSessionID == sessionID
             && selectedSession?.policy.accessMode == .isolatedChanges
-            && activeRunFlags[sessionID] == nil
+            && !sessionIsInUse(sessionID)
+            && !isWrittenByRunningWorkflow(sessionID)
             && selectedSession?.status != .running
+    }
+
+    /// Whether a run or a short action started in this window has not ended yet.
+    func sessionIsInUse(_ sessionID: UUID) -> Bool {
+        activeRunFlags[sessionID] != nil || sessionsWithAction.contains(sessionID)
+    }
+
+    /// A workflow takes its writer session's lease again for every step, so
+    /// loading the diff between two steps could make the next one fail.
+    func isWrittenByRunningWorkflow(_ sessionID: UUID) -> Bool {
+        autonomousRuns.contains {
+            $0.writerSessionID == sessionID && ($0.status == .running || autonomousCancellationFlags[$0.id] != nil)
+        }
+    }
+
+    /// Waits until this window is not reading the session's diff. Mark the session
+    /// as in use first, so that no new load starts. This waits for nothing else: a
+    /// session that another window or a terminal is using is still refused at once.
+    func waitForChangeDiff(of sessionID: UUID, cancellation: CancellationFlag? = nil) async throws {
+        while changeDiffReads.contains(sessionID), cancellation?.isCancelled != true {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        if cancellation?.isCancelled == true { throw AgentBridgeError.processCancelled }
+    }
+
+    /// Reserves the session for a short action; `endSessionAction` must follow.
+    func beginSessionAction(on sessionID: UUID) -> Bool {
+        guard !sessionIsInUse(sessionID) else { return false }
+        sessionsWithAction.insert(sessionID)
+        return true
+    }
+
+    func endSessionAction(on sessionID: UUID) {
+        sessionsWithAction.remove(sessionID)
+        if selectedSessionID == sessionID { refreshChangeDiffIfNeeded(for: sessionID) }
+    }
+
+    /// Does a short action that takes the session's run lease. `action` must hold
+    /// everything it needs from the moment of the click, as another session can be
+    /// selected or a newer diff shown by the time it starts. A second click
+    /// meanwhile does nothing.
+    func performSessionAction(on sessionID: UUID, _ action: @escaping @MainActor () async throws -> Void) {
+        guard !sessionsWithAction.contains(sessionID) else { return }
+        guard beginSessionAction(on: sessionID) else {
+            errorMessage = "This session already has work in progress."
+            return
+        }
+        if changeDiffReads.contains(sessionID) { status = "Waiting for the diff to finish loading…" }
+        Task { @MainActor [self] in
+            defer { endSessionAction(on: sessionID) }
+            do {
+                try await waitForChangeDiff(of: sessionID)
+                try await action()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
     }
 
     /// Drops everything the App holds for a session that was just removed.
@@ -1473,6 +1552,7 @@ final class AppModel {
                 ), language: appLanguage)
             }
             do {
+                try await waitForChangeDiff(of: session.id, cancellation: cancellation)
                 if session.provider == .local {
                     let result = try await service.runLocalChanges(
                         sessionID: session.id,
@@ -1559,6 +1639,7 @@ final class AppModel {
                 ), language: appLanguage)
             }
             do {
+                try await waitForChangeDiff(of: session.id, cancellation: cancellation)
                 let result = try await service.fixLocalChanges(
                     sessionID: session.id,
                     failure: failure,
@@ -1622,6 +1703,7 @@ final class AppModel {
                 refreshSelectedEvents()
             }
             do {
+                try await waitForChangeDiff(of: session.id, cancellation: cancellation)
                 let draft = try await service.draftChangePlan(
                     sessionID: session.id,
                     request: request,
@@ -1652,7 +1734,7 @@ final class AppModel {
             errorMessage = localized("Verification is locked while an autonomous workflow is active.")
             return
         }
-        guard !isRunning || activeRunFlags[session.id] == nil else {
+        guard !sessionIsInUse(session.id) else {
             errorMessage = "This session already has work in progress."
             return
         }
@@ -1685,6 +1767,7 @@ final class AppModel {
                 ), language: appLanguage)
             }
             do {
+                try await waitForChangeDiff(of: session.id, cancellation: cancellation)
                 let result = try await service.runVerification(
                     sessionID: session.id,
                     customExecutableURL: executable,
@@ -2053,6 +2136,9 @@ final class AppModel {
                 self.notifyAutonomousRunEnded(id: id, record: finishedRecord, runAtStart: runAtStart)
             }
             do {
+                if let writerSessionID = runAtStart?.writerSessionID {
+                    try await self.waitForChangeDiff(of: writerSessionID, cancellation: cancellation)
+                }
                 let record = try await service.runAutonomousRun(id: id, reviewedDigest: reviewedDigest, cancellation: cancellation)
                 finishedRecord = record
                 self.selectedAutonomousRunID = record.id
@@ -2098,6 +2184,11 @@ final class AppModel {
 
     func cancelSession(_ id: UUID) {
         activeRunFlags[id]?.cancel()
+        // The run is still waiting for the diff, so there is no process to stop.
+        if activeRunFlags[id] != nil, changeDiffReads.contains(id) {
+            status = "Cancellation request sent…"
+            return
+        }
         do {
             try service?.cancel(sessionID: id)
             status = "Cancellation request sent…"

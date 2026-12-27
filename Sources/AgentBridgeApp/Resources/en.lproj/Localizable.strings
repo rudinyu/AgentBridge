@@ -1474,6 +1474,9 @@
 "This discussion is linked to too many project sessions." = "This discussion is linked to too many project sessions.";
 "This handoff preview was already used to create or link a project." = "This handoff preview was already used to create or link a project.";
 "This model tag indicates a cloud, hosted or remote model; local mode refuses to use it." = "This model tag indicates a cloud, hosted or remote model; local mode refuses to use it.";
+"Waiting for the diff to finish loading…" = "Waiting for the diff to finish loading…";
+"The shared memory changed before the plan was approved. Review it and approve the plan again." = "The shared memory changed before the plan was approved. Review it and approve the plan again.";
+"The changes are no longer the ones that were shown. Review the current diff and try again." = "The changes are no longer the ones that were shown. Review the current diff and try again.";
 "This session already has work in progress." = "This session already has work in progress.";
 "This session has a subscription-mode CLI session ID, so Claude API charges cannot be settled manually." = "This session has a subscription-mode CLI session ID, so Claude API charges cannot be settled manually.";
 "This session has no running process." = "This session has no running process.";

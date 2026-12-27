@@ -1474,6 +1474,9 @@
 "This discussion is linked to too many project sessions." = "此討論已連結太多專案工作階段。";
 "This handoff preview was already used to create or link a project." = "這份交接預覽已用於建立或連結專案。";
 "This model tag indicates a cloud, hosted or remote model; local mode refuses to use it." = "此模型標籤表示雲端、託管或遠端模型；本機模式拒絕使用它。";
+"Waiting for the diff to finish loading…" = "正在等待差異載入完成…";
+"The shared memory changed before the plan was approved. Review it and approve the plan again." = "共享記憶在計畫核准前已變更。請檢查後再次核准計畫。";
+"The changes are no longer the ones that were shown. Review the current diff and try again." = "目前的變更已不是先前顯示的內容。請檢查目前的差異後再試一次。";
 "This session already has work in progress." = "此工作階段目前已有執行中的工作。";
 "This session has a subscription-mode CLI session ID, so Claude API charges cannot be settled manually." = "此工作階段具有訂閱模式 CLI 工作階段識別碼，不能手動結算 Claude API 費用。";
 "This session has no running process." = "這個工作階段目前沒有執行中的程序。";

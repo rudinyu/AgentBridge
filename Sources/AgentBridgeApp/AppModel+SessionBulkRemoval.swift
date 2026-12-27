@@ -161,7 +161,13 @@ extension AppModel {
                     failures.append((label, self.localized(blocker)))
                     continue
                 }
+                guard self.beginSessionAction(on: item.id) else {
+                    failures.append((label, self.localized("This session already has work in progress.")))
+                    continue
+                }
+                defer { self.endSessionAction(on: item.id) }
                 do {
+                    try await self.waitForChangeDiff(of: item.id)
                     let outcome = try await service.removeSession(sessionID: item.id, reviewed: item.preview)
                     removed += 1
                     if outcome == .removedKeepingUnsentText { unsentTextLeft.append(label) }

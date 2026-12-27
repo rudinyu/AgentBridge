@@ -181,7 +181,7 @@ final class ChangeReviewModel {
     /// What the diff panel can say about the session's changes.
     func changeDiffState(for session: SessionRecord) -> ChangeDiffState {
         if let diff = changeDiff(for: session.id) { return .loaded(diff) }
-        if app.activeRunFlags[session.id] != nil || session.status == .running { return .waitingForRun }
+        if app.activeRunFlags[session.id] != nil || session.status == .running || app.isWrittenByRunningWorkflow(session.id) { return .waitingForRun }
         return changeDiffFailedSessionID == session.id ? .failed : .loading
     }
 
@@ -570,23 +570,26 @@ final class ChangeReviewModel {
             .split(whereSeparator: \.isNewline)
             .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        do {
+        let title = changePlanTitle, summary = changePlanSummary, includesSharedMemory = changePlanIncludesSharedMemory
+        let fields = planFields
+        app.performSessionAction(on: session.id) { [self] in
             let plan = try service.createChangePlan(
                 sessionID: session.id,
-                title: changePlanTitle,
-                summary: changePlanSummary,
+                title: title,
+                summary: summary,
                 steps: steps,
-                includesSharedMemory: changePlanIncludesSharedMemory
+                includesSharedMemory: includesSharedMemory
             )
-            changePlanTitle = plan.title
-            changePlanSummary = plan.summary
-            changePlanStepsText = plan.steps.joined(separator: "\n")
-            dropWaitingPlanDraft()
+            valuesBySession[session.id]?.waitingPlanDraft = nil
+            // Text typed meanwhile, or another session's form, stays as it is.
+            if app.selectedSessionID == session.id, planFields == fields {
+                changePlanTitle = plan.title
+                changePlanSummary = plan.summary
+                changePlanStepsText = plan.steps.joined(separator: "\n")
+            }
             app.status = "The plan was saved as awaiting review; writes are not authorized yet."
             app.refresh()
             if session.provider == .local { refreshLocalPreviews() }
-        } catch {
-            app.errorMessage = error.localizedDescription
         }
     }
 
@@ -604,10 +607,18 @@ final class ChangeReviewModel {
             return
         }
         do {
-            _ = try service.approveChangePlan(sessionID: session.id, planID: plan.id, reviewedDigest: plan.reviewDigest)
-            app.status = "Explicitly approved the plan shown; you can now run isolated changes."
-            app.refresh()
-            if session.provider == .local { refreshLocalPreviews() }
+            // Approval covers the shared memory as it is when Core records it, so
+            // memory that changed after the click must be approved again.
+            let memory = plan.includesSharedMemory ? try service.sharedMemory(sessionID: session.id) : nil
+            app.performSessionAction(on: session.id) { [self] in
+                if let memory, try service.sharedMemory(sessionID: session.id) != memory {
+                    throw AgentBridgeError.invalidChangePlan(app.localized("The shared memory changed before the plan was approved. Review it and approve the plan again."))
+                }
+                _ = try service.approveChangePlan(sessionID: session.id, planID: plan.id, reviewedDigest: plan.reviewDigest)
+                app.status = "Explicitly approved the plan shown; you can now run isolated changes."
+                app.refresh()
+                if session.provider == .local { refreshLocalPreviews() }
+            }
         } catch {
             app.errorMessage = error.localizedDescription
         }
@@ -619,12 +630,10 @@ final class ChangeReviewModel {
             return
         }
         guard let service = app.service, let session = app.selectedSession else { return }
-        Task { @MainActor [weak self] in
-            do {
-                try await service.restoreChangeFiles(sessionID: session.id, filePaths: [path])
-                self?.app.refreshSelectedEvents()
-                self?.app.refresh()
-            } catch { self?.app.errorMessage = error.localizedDescription }
+        app.performSessionAction(on: session.id) { [self] in
+            try await service.restoreChangeFiles(sessionID: session.id, filePaths: [path])
+            app.refreshSelectedEvents()
+            app.refresh()
         }
     }
 
@@ -634,28 +643,24 @@ final class ChangeReviewModel {
             return
         }
         guard let service = app.service, let session = app.selectedSession else { return }
-        Task { @MainActor [weak self] in
-            do {
-                try await service.restoreAllChanges(sessionID: session.id)
-                self?.app.refreshSelectedEvents()
-                self?.app.refresh()
-            } catch { self?.app.errorMessage = error.localizedDescription }
+        app.performSessionAction(on: session.id) { [self] in
+            try await service.restoreAllChanges(sessionID: session.id)
+            app.refreshSelectedEvents()
+            app.refresh()
         }
     }
 
     func exportChangePatch() {
         guard let service = app.service, let session = app.selectedSession else { return }
-        Task { @MainActor [weak self] in
-            do {
-                let patch = try await service.exportChangePatch(sessionID: session.id)
-                let panel = NSSavePanel()
-                panel.nameFieldStringValue = "AgentBridge-\(session.id.uuidString.prefix(8)).patch"
-                panel.allowedContentTypes = [.plainText]
-                guard panel.runModal() == .OK, let url = panel.url else { return }
-                try patch.write(to: url, options: .atomic)
-                self?.app.status = "Exported a \(patch.count)-byte patch."
-                self?.app.refreshSelectedEvents()
-            } catch { self?.app.errorMessage = error.localizedDescription }
+        app.performSessionAction(on: session.id) { [self] in
+            let patch = try await service.exportChangePatch(sessionID: session.id)
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = "AgentBridge-\(session.id.uuidString.prefix(8)).patch"
+            panel.allowedContentTypes = [.plainText]
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            try patch.write(to: url, options: .atomic)
+            app.status = "Exported a \(patch.count)-byte patch."
+            app.refreshSelectedEvents()
         }
     }
 
@@ -675,12 +680,15 @@ final class ChangeReviewModel {
         }
         guard let service = app.service, let session = app.selectedSession else { return }
         let confirmedDigest = self[session.id].partiallyShownFilesConfirmedDigest
-        Task { @MainActor [weak self] in
-            do {
-                _ = try await service.acceptChanges(sessionID: session.id, partiallyShownFilesConfirmedDigest: confirmedDigest)
-                self?.app.status = "Accepted the currently verified diff; the source repository is still unchanged."
-                self?.app.refresh()
-            } catch { self?.app.errorMessage = error.localizedDescription }
+        let shownDigest = changeDiff(for: session.id)?.digest
+        app.performSessionAction(on: session.id) { [self] in
+            _ = try await service.acceptChanges(
+                sessionID: session.id,
+                partiallyShownFilesConfirmedDigest: confirmedDigest,
+                reviewedDiffDigest: shownDigest
+            )
+            app.status = "Accepted the currently verified diff; the source repository is still unchanged."
+            app.refresh()
         }
     }
 
@@ -692,16 +700,16 @@ final class ChangeReviewModel {
         guard let service = app.service, let session = app.selectedSession else { return }
         let requestedBranchName = self[session.id].branchName
         let confirmedDigest = self[session.id].partiallyShownFilesConfirmedDigest
-        Task { @MainActor [weak self] in
-            do {
-                let result = try await service.applyChangesToLocalBranch(
-                    sessionID: session.id,
-                    branchName: requestedBranchName,
-                    partiallyShownFilesConfirmedDigest: confirmedDigest
-                )
-                self?.app.status = "Created an uncommitted worktree: \(result.worktreePath); no commit, push or merge was made."
-                self?.app.refresh()
-            } catch { self?.app.errorMessage = error.localizedDescription }
+        let shownDigest = changeDiff(for: session.id)?.digest
+        app.performSessionAction(on: session.id) { [self] in
+            let result = try await service.applyChangesToLocalBranch(
+                sessionID: session.id,
+                branchName: requestedBranchName,
+                partiallyShownFilesConfirmedDigest: confirmedDigest,
+                reviewedDiffDigest: shownDigest
+            )
+            app.status = "Created an uncommitted worktree: \(result.worktreePath); no commit, push or merge was made."
+            app.refresh()
         }
     }
 
@@ -820,6 +828,10 @@ final class ChangeReviewModel {
             body: pullRequestBody,
             draft: pullRequestDraft
         )
+        guard app.beginSessionAction(on: sessionID) else {
+            pullRequest.error = "This session already has work in progress."
+            return
+        }
         pullRequest.isOpening = true
         pullRequest.failedStep = nil
         pullRequest.error = nil
@@ -830,8 +842,10 @@ final class ChangeReviewModel {
                 if self.pullRequestStates[sessionID]?.isOpening == true { self.pullRequestStates[sessionID]?.runningStep = step }
             }
         }
-        Task { @MainActor [weak self] in
+        Task { @MainActor [weak self, app] in
             do {
+                defer { app.endSessionAction(on: sessionID) }
+                try await app.waitForChangeDiff(of: sessionID)
                 let outcome = try await service.openPullRequest(sessionID: sessionID, request: request, onStepStarted: onStepStarted)
                 self?.app.status = "Opened pull request \(outcome.pullRequestURL). Nothing was merged."
             } catch {

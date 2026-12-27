@@ -35,6 +35,7 @@ extension MainWindowView {
                         }
                         HStack {
                             Button("Save plan for review") { model.changes.saveChangePlan() }
+                                .disabled(model.sessionIsInUse(session.id))
                             if let plan = session.changePlan {
                                 Text("Plan digest · \(plan.reviewDigest.prefix(16))")
                                     .font(.caption2.monospaced()).foregroundStyle(.secondary)
@@ -47,6 +48,7 @@ extension MainWindowView {
                                 } else {
                                     Button("Approve this displayed plan") { model.changes.approveChangePlan() }
                                         .buttonStyle(.borderedProminent)
+                                        .disabled(model.sessionIsInUse(session.id))
                                 }
                             }
                         }
@@ -398,6 +400,7 @@ extension MainWindowView {
 
     func changeDiffPanel(_ session: SessionRecord) -> some View {
         let shownDiff = model.changes.changeDiff(for: session.id)
+        let isInUse = model.sessionIsInUse(session.id)
         let draft = model.changes.drafts.draft(for: session.id)
         let review = shownDiff.map { model.changes.drafts.review(of: draft, in: $0) }
         return GroupBox("Full file diff") {
@@ -410,11 +413,11 @@ extension MainWindowView {
                     Spacer()
                     Button("Refresh diff") { model.refreshSelectedEvents() }
                     Button("Export patch…") { model.changes.exportChangePatch() }
-                        .disabled(shownDiff?.files.isEmpty != false)
+                        .disabled(isInUse || shownDiff?.files.isEmpty != false)
                     Button("Restore all", role: .destructive) {
                         model.changes.restoreAllChangeFiles()
                     }
-                    .disabled(shownDiff?.files.isEmpty != false)
+                    .disabled(isInUse || shownDiff?.files.isEmpty != false)
                 }
                 if let diff = shownDiff, !diff.files.isEmpty, model.localHelper.allows(.changeSummary) {
                     changeSummary(session, diff: diff)
@@ -430,6 +433,7 @@ extension MainWindowView {
                                     Text(file.status.rawValue).font(.caption2).foregroundStyle(.secondary)
                                     Spacer()
                                     Button("Reject / restore file", role: .destructive) { model.changes.restoreChangeFile(file.path) }
+                                        .disabled(isInUse)
                                 }
                                 if file.isBinary {
                                     Text("Binary diff; file content is represented as binary.")
@@ -476,12 +480,12 @@ extension MainWindowView {
                 }
                 HStack {
                     Button("Accept this verified diff") { model.changes.acceptChanges() }
-                        .disabled(!model.changes.verifiedCurrentDiff || shownDiff?.files.isEmpty != false || model.changes.awaitingPartiallyShownFilesConfirmation(for: session.id))
+                        .disabled(isInUse || !model.changes.verifiedCurrentDiff || shownDiff?.files.isEmpty != false || model.changes.awaitingPartiallyShownFilesConfirmation(for: session.id))
                     TextField("Local branch name", text: Bindable(model.changes)[session.id].branchName)
                         .id(session.id)
                         .frame(maxWidth: 240)
                     Button("Apply to branch as an uncommitted worktree") { model.changes.applyChangesToBranch() }
-                        .disabled(!model.changes.verifiedCurrentDiff || shownDiff?.files.isEmpty != false || model.changes.awaitingPartiallyShownFilesConfirmation(for: session.id) || model.changes[session.id].branchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(isInUse || !model.changes.verifiedCurrentDiff || shownDiff?.files.isEmpty != false || model.changes.awaitingPartiallyShownFilesConfirmation(for: session.id) || model.changes[session.id].branchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 Text("Applying checks the source base commit for conflicts and creates an uncommitted isolated worktree. AgentBridge commits, pushes or opens a pull request only when you confirm it below, and never merges.")
                     .font(.caption2).foregroundStyle(.secondary)
