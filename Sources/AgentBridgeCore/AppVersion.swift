@@ -2,6 +2,6 @@
 /// `marketing`, and `scripts/package-app.sh` reads both values from this file for
 /// the app's Info.plist, so they cannot drift apart.
 public enum AppVersion {
-    public static let marketing = "0.24.0"
-    public static let build = 38
+    public static let marketing = "0.24.1"
+    public static let build = 39
 }
