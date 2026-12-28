@@ -141,6 +141,30 @@ final class ActionDuringDiffLoadTests: XCTestCase {
         XCTAssertEqual(fixture.callCount, 1, "A double click starts one request.")
     }
 
+    /// Drawing a large diff again takes seconds, and these do not change it.
+    func testDraftingAndVerifyingKeepTheShownDiffButARunDoesNot() async throws {
+        let fixture = try await makeFixture()
+        let model = fixture.model, id = fixture.session.id
+        let shown = try XCTUnwrap(model.changes.changeDiff(for: id))
+        model.changes.drafts.draft(for: id).requestText = "Change it"
+        model.changes.drafts.draft(for: id).runRequest = "Do it"
+        model.changes[id].customVerifierPath = fixture.service.store.rootURL.appendingPathComponent("codex").path
+        model.changes[id].customVerifierArgumentsText = "verify"
+        for step in 0...2 {
+            if step > 0 { try await holdALoad(in: fixture) }
+            // Drafting is last, as it fills the plan form.
+            if step == 0 { model.runApprovedChanges() } else if step == 1 { model.runVerification(custom: true) } else { model.draftChangePlan() }
+            XCTAssertTrue(model.isRunning, model.errorMessage ?? "")
+            // As every two seconds.
+            model.refresh()
+            XCTAssertEqual(model.changes.changeDiff(for: id), step == 0 ? nil : shown)
+            fixture.loads.isHolding = false
+            try await waitUntil { !model.isRunning && model.changeDiffLoadsInFlight.isEmpty }
+            XCTAssertNil(model.errorMessage)
+            try await waitUntil { model.changes.changeDiff(for: id) == shown }
+        }
+    }
+
     func testARunWaitsAndStaysWithItsSession() async throws {
         let fixture = try await makeFixture()
         let model = fixture.model
@@ -224,8 +248,10 @@ final class ActionDuringDiffLoadTests: XCTestCase {
         // A reload is asked for, so the loader would go on after this load.
         model.refreshSelectedEvents()
         let loads = model.changeDiffLoadCount
-        model.changes.restoreAllChangeFiles()
-        model.changes.restoreAllChangeFiles()
+        model.changes.askToRestoreAllChanges()
+        let question = try XCTUnwrap(model.changes.restoreAllQuestion)
+        model.changes.restoreAllChanges(question)
+        model.changes.restoreAllChanges(question)
         XCTAssertEqual(model.sessionsWithAction, [id])
         XCTAssertFalse(model.canStartAnotherRun)
         XCTAssertNotNil(model.sessionRemovalBlocker(for: fixture.session))
@@ -243,6 +269,61 @@ final class ActionDuringDiffLoadTests: XCTestCase {
         XCTAssertEqual(try text(of: fixture.session), "original\n")
         XCTAssertEqual(try text(of: fixture.other), "changed\n")
         try await waitUntil { model.changes.changeDiff(for: id)?.files.isEmpty == true }
+    }
+
+    func testRestoringAllAsksFirstAndCanBeCancelled() async throws {
+        let fixture = try await makeFixture(holding: false)
+        let model = fixture.model
+        model.changes.askToRestoreAllChanges()
+        XCTAssertEqual(model.changes.restoreAllQuestion?.sessionID, fixture.session.id)
+        XCTAssertEqual(model.changes.restoreAllQuestion?.fileCount, 1)
+        XCTAssertTrue(model.sessionsWithAction.isEmpty)
+        model.changes.cancelRestoringAllChanges()
+        XCTAssertNil(model.changes.restoreAllQuestion)
+        try await settle()
+        XCTAssertEqual(try text(of: fixture.session), "changed\n")
+    }
+
+    func testRestoringAllIsOnlyForTheSessionItWasAskedFor() async throws {
+        let fixture = try await makeFixture(holding: false)
+        let model = fixture.model
+        model.changes.askToRestoreAllChanges()
+        let question = try XCTUnwrap(model.changes.restoreAllQuestion)
+        // The selection has changed, and the window is about to report it.
+        model.selectedSessionID = fixture.other.id
+        model.changes.restoreAllChanges(question)
+        XCTAssertTrue(model.sessionsWithAction.isEmpty)
+        selectSession(fixture.session.id, in: model)
+        try await waitUntil { model.changes.changeDiff(for: fixture.session.id) != nil }
+        model.changes.askToRestoreAllChanges()
+        XCTAssertNotNil(model.changes.restoreAllQuestion)
+        selectSession(fixture.other.id, in: model)
+        XCTAssertNil(model.changes.restoreAllQuestion)
+        try await waitUntil { model.changeDiffLoadsInFlight.isEmpty }
+        XCTAssertEqual(try text(of: fixture.session), "changed\n")
+        XCTAssertEqual(try text(of: fixture.other), "changed\n")
+    }
+
+    func testRestoringAllCoversOnlyTheDiffItWasAskedFor() async throws {
+        let fixture = try await makeFixture(holding: false)
+        let model = fixture.model, id = fixture.session.id
+        model.changes.askToRestoreAllChanges()
+        let question = try XCTUnwrap(model.changes.restoreAllQuestion)
+        // The files change, and the window shows it, while the question is open.
+        try Data("unseen\n".utf8).write(to: URL(fileURLWithPath: fixture.session.workspacePath).appendingPathComponent("source.txt"))
+        model.refresh()
+        try await waitUntil { model.changeDiffLoadsInFlight.isEmpty && model.changes.changeDiff(for: id)?.digest != question.diffDigest }
+        model.changes.restoreAllChanges(question)
+        try await waitUntil { model.sessionsWithAction.isEmpty }
+        XCTAssertEqual(model.errorMessage, "The changes are no longer the ones that were shown. Review the current diff and try again.")
+        XCTAssertEqual(try text(of: fixture.session), "unseen\n")
+
+        model.errorMessage = nil
+        model.changes.askToRestoreAllChanges()
+        model.changes.restoreAllChanges(try XCTUnwrap(model.changes.restoreAllQuestion))
+        try await waitUntil { model.sessionsWithAction.isEmpty }
+        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(try text(of: fixture.session), "original\n")
     }
 
     private func text(of session: SessionRecord) throws -> String {

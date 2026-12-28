@@ -80,6 +80,8 @@ final class ChangeReviewModel {
     /// The diff shown last and the session it was read from. Read it with
     /// `changeDiff(for:)`, which never returns another session's.
     private var shownDiff: (sessionID: UUID, diff: WorkspaceChangeDiff)?
+    /// Which files' diffs are expanded, for each session.
+    private var expansions: [UUID: DiffFileExpansion] = [:]
     private var valuesBySession: [UUID: SessionReviewValues] = [:]
     var localFileCandidates: [LocalChangeFileCandidate] = []
     var localFileCandidatesError: String?
@@ -123,6 +125,13 @@ final class ChangeReviewModel {
     /// The sessions a plan is being drafted for, while their read-only runs last.
     var draftingSessionIDs: Set<UUID> = []
     var confirmReplacingPlanFields = false
+    /// "Restore all" waits for an answer about this session and this diff.
+    struct RestoreAllQuestion: Equatable {
+        let sessionID: UUID
+        let diffDigest: String
+        let fileCount: Int
+    }
+    private(set) var restoreAllQuestion: RestoreAllQuestion?
     /// A finished draft waiting for the user to agree to replace newer text.
     private(set) var pendingDraft: DraftedChangePlan?
     /// The commit, push and pull request sheet. Nothing runs until its confirm button.
@@ -141,10 +150,36 @@ final class ChangeReviewModel {
 
     func isDrafting(_ sessionID: UUID) -> Bool { draftingSessionIDs.contains(sessionID) }
 
+    /// The diff is read again every few seconds, usually with the same result.
+    /// That one is not stored again, as it would redraw every file.
     func showChangeDiff(_ diff: WorkspaceChangeDiff?, for sessionID: UUID) {
-        changeDiffFailedSessionID = nil
+        if changeDiffFailedSessionID != nil { changeDiffFailedSessionID = nil }
+        if let diff {
+            let old = expansions[sessionID] ?? DiffFileExpansion()
+            var expansion = old
+            expansion.update(for: diff, needed: drafts.draft(for: sessionID).pathsWithComments)
+            if expansion != old { expansions[sessionID] = expansion }
+            // The patches first: they differ sooner than the files do.
+            if let shown = changeDiff(for: sessionID), shown.patch == diff.patch, shown == diff { return }
+        }
         shownDiff = diff.map { (sessionID, $0) }
         drafts.keepPatches(for: diff)
+    }
+
+    /// The files that say "Show diff" in place of their lines. A file with a
+    /// comment or the open comment editor is never one of them.
+    func collapsedDiffPaths(for sessionID: UUID) -> [String] {
+        guard let diff = changeDiff(for: sessionID) else { return [] }
+        return (expansions[sessionID] ?? DiffFileExpansion()).collapsedPaths(in: diff, needed: drafts.draft(for: sessionID).pathsWithComments)
+    }
+
+    func showDiff(of path: String, for sessionID: UUID) {
+        expansions[sessionID, default: DiffFileExpansion()].show(path)
+    }
+
+    func showMoreDiffs(for sessionID: UUID) {
+        guard let diff = changeDiff(for: sessionID) else { return }
+        expansions[sessionID, default: DiffFileExpansion()].showMore(in: diff, needed: drafts.draft(for: sessionID).pathsWithComments)
     }
 
     /// The shown diff, if it is this session's: comments and local model
@@ -153,7 +188,7 @@ final class ChangeReviewModel {
         shownDiff?.sessionID == sessionID ? shownDiff?.diff : nil
     }
 
-    func clearChangeDiff() { shownDiff = nil }
+    func clearChangeDiff() { if shownDiff != nil { shownDiff = nil } }
 
     /// One session's results and form values. Work that takes time captures the
     /// session first and stores under it, whichever session is selected then.
@@ -167,6 +202,8 @@ final class ChangeReviewModel {
         drafts.forget(sessionID: sessionID)
         checks.forget(sessionID: sessionID)
         valuesBySession[sessionID] = nil
+        expansions[sessionID] = nil
+        if restoreAllQuestion?.sessionID == sessionID { restoreAllQuestion = nil }
         pullRequestStates[sessionID] = nil
         if pullRequestSessionID == sessionID {
             isShowingPullRequestSheet = false
@@ -200,6 +237,7 @@ final class ChangeReviewModel {
         // The sheet is about the session it was opened for. Steps already
         // confirmed there go on, and report to that session.
         if pullRequestSessionID != app.selectedSessionID { isShowingPullRequestSheet = false }
+        if restoreAllQuestion?.sessionID != app.selectedSessionID { restoreAllQuestion = nil }
         checks.selectedSessionDidChange()
         if let sessionID = app.selectedSessionID { drafts.pickUpSavedDraft(for: sessionID) }
     }
@@ -637,14 +675,29 @@ final class ChangeReviewModel {
         }
     }
 
-    func restoreAllChangeFiles() {
+    /// Restoring everything cannot be undone, so it asks first.
+    func askToRestoreAllChanges() {
         guard !app.hasActiveAutonomousWorkflow else {
             app.errorMessage = app.localized("Changes are locked while an autonomous workflow is active.")
             return
         }
-        guard let service = app.service, let session = app.selectedSession else { return }
-        app.performSessionAction(on: session.id) { [self] in
-            try await service.restoreAllChanges(sessionID: session.id)
+        guard let sessionID = app.selectedSessionID, let diff = changeDiff(for: sessionID), !diff.files.isEmpty else { return }
+        restoreAllQuestion = RestoreAllQuestion(sessionID: sessionID, diffDigest: diff.digest, fileCount: diff.files.count)
+    }
+
+    func cancelRestoringAllChanges() { restoreAllQuestion = nil }
+
+    /// Discards what the user was asked about and nothing else: another session
+    /// is left alone, and Core refuses if the changes are different by now.
+    func restoreAllChanges(_ question: RestoreAllQuestion) {
+        restoreAllQuestion = nil
+        guard !app.hasActiveAutonomousWorkflow else {
+            app.errorMessage = app.localized("Changes are locked while an autonomous workflow is active.")
+            return
+        }
+        guard let service = app.service, app.selectedSessionID == question.sessionID else { return }
+        app.performSessionAction(on: question.sessionID) { [self] in
+            try await service.restoreAllChanges(sessionID: question.sessionID, reviewedDiffDigest: question.diffDigest)
             app.refreshSelectedEvents()
             app.refresh()
         }

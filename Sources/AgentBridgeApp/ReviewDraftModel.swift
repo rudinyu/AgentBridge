@@ -110,6 +110,9 @@ final class SessionReviewDraft {
         savedGeneration = generation
     }
 
+    /// The files whose diff must stay in view, as their comments are listed under it.
+    var pathsWithComments: Set<String> { Set(comments.map(\.path) + [editor?.path].compactMap { $0 }) }
+
     var hasRunRequest: Bool { !runRequest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     /// Offers a text to review and send. Text the user already has is kept.
@@ -145,7 +148,7 @@ final class SessionReviewDraft {
 final class ReviewDraftModel {
     /// How the comments stand against the diff that is shown.
     struct Review {
-        struct Placed: Identifiable {
+        struct Placed: Identifiable, Equatable {
             let comment: DiffReviewComment
             let lines: ClosedRange<Int>
             var id: UUID { comment.id }

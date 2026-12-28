@@ -403,6 +403,7 @@ extension MainWindowView {
         let isInUse = model.sessionIsInUse(session.id)
         let draft = model.changes.drafts.draft(for: session.id)
         let review = shownDiff.map { model.changes.drafts.review(of: draft, in: $0) }
+        let collapsed = Set(model.changes.collapsedDiffPaths(for: session.id))
         return GroupBox("Full file diff") {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -415,7 +416,7 @@ extension MainWindowView {
                     Button("Export patch…") { model.changes.exportChangePatch() }
                         .disabled(isInUse || shownDiff?.files.isEmpty != false)
                     Button("Restore all", role: .destructive) {
-                        model.changes.restoreAllChangeFiles()
+                        model.changes.askToRestoreAllChanges()
                     }
                     .disabled(isInUse || shownDiff?.files.isEmpty != false)
                 }
@@ -425,43 +426,10 @@ extension MainWindowView {
                 DiffCommentsBar(model: model, draft: draft, diff: shownDiff, review: review)
                     .id(session.id)
                 if let diff = shownDiff, !diff.files.isEmpty {
-                    ForEach(diff.files, id: \.path) { file in
-                        GroupBox {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(alignment: .firstTextBaseline) {
-                                    Text(file.path).font(.caption.monospaced()).textSelection(.enabled)
-                                    Text(file.status.rawValue).font(.caption2).foregroundStyle(.secondary)
-                                    Spacer()
-                                    Button("Reject / restore file", role: .destructive) { model.changes.restoreChangeFile(file.path) }
-                                        .disabled(isInUse)
-                                }
-                                if file.isBinary {
-                                    Text("Binary diff; file content is represented as binary.")
-                                        .font(.caption2).foregroundStyle(.secondary)
-                                } else if file.isTooLargeToDisplay {
-                                    Text("This file's diff is too long to show here, but it is still part of the change. Export the patch to review it.")
-                                        .font(.caption2).foregroundStyle(.secondary)
-                                } else {
-                                    if file.hasUndecodableText {
-                                        Text("This file is not UTF-8, so some characters are shown as �. The original bytes are kept in the patch.")
-                                            .font(.caption2).foregroundStyle(.secondary)
-                                    }
-                                    DiffFileReview(
-                                        model: model,
-                                        sessionID: session.id,
-                                        file: file,
-                                        patch: model.changes.drafts.patch(for: file),
-                                        placed: review?.placed[file.path] ?? [],
-                                        outdated: review?.outdated[file.path] ?? [],
-                                        showsEditor: draft.editor?.path == file.path,
-                                        editorLines: draft.editor?.path == file.path ? review?.editorLines : nil
-                                    )
-                                    // The same path in another session is another file.
-                                    .id("\(session.id)/\(file.path)")
-                                }
-                            }
-                        }
-                    }
+                    CollapsedDiffsNotice(model: model, sessionID: session.id, collapsed: collapsed.count, total: shownDiff?.files.count ?? 0)
+                    ChangeFileList(model: model, sessionID: session.id, diff: diff, draft: draft, review: review, collapsed: collapsed, isInUse: isInUse)
+                        // The same path in another session is another file.
+                        .id(session.id)
                 } else {
                     ChangeDiffPlaceholder(state: model.changes.changeDiffState(for: session))
                         .frame(maxWidth: .infinity, minHeight: 90)
@@ -478,6 +446,7 @@ extension MainWindowView {
                     Toggle("I exported the patch and reviewed the files that are not fully shown above.", isOn: Bindable(model.changes)[partiallyShownFilesConfirmed: session.id])
                         .font(.caption)
                 }
+                CollapsedDiffsNotice(model: model, sessionID: session.id, collapsed: collapsed.count, total: shownDiff?.files.count ?? 0)
                 HStack {
                     Button("Accept this verified diff") { model.changes.acceptChanges() }
                         .disabled(isInUse || !model.changes.verifiedCurrentDiff || shownDiff?.files.isEmpty != false || model.changes.awaitingPartiallyShownFilesConfirmation(for: session.id))
@@ -491,6 +460,16 @@ extension MainWindowView {
                     .font(.caption2).foregroundStyle(.secondary)
                 appliedBranchSection(session)
             }
+        }
+        .alert(
+            model.localized("Discard all changes of this session?"),
+            isPresented: Binding(get: { model.changes.restoreAllQuestion != nil }, set: { if !$0 { model.changes.cancelRestoringAllChanges() } }),
+            presenting: model.changes.restoreAllQuestion
+        ) { question in
+            Button(model.localized("Restore all"), role: .destructive) { model.changes.restoreAllChanges(question) }
+            Button(model.localized("Cancel"), role: .cancel) { model.changes.cancelRestoringAllChanges() }
+        } message: { question in
+            Text(model.localizedFormat("Changed files that will be discarded from the isolated workspace: %@. AgentBridge cannot bring them back unless you exported the patch first. The source repository is not changed.", String(question.fileCount)))
         }
         .sheet(isPresented: Bindable(model.changes).isShowingPullRequestSheet) {
             PullRequestSheet(model: model)

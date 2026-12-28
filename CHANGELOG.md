@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Restore all** in **Changes** asks before it discards every change of the isolated workspace, and says how many files are affected. The answer counts only for the session and the changes it was asked about: selecting another session closes the question, and nothing is discarded if the files changed meanwhile.
+- A long diff opens with the first files expanded, up to 20 files or 4,000 lines. Every other changed file is still listed with its restore button and has **Show diff**; **Show more diffs** expands the next ones. How many are collapsed is shown above the files and beside **Accept this verified diff**. Files with comments are always expanded.
+
+### Fixed
+
+- Opening the changes of a session with many files, such as 150, no longer stops the window from responding for many seconds.
+- The diff stays in place while a plan is drafted or the changes are verified, and is not drawn again when a refresh finds the same changes. It used to be removed and drawn again from nothing, which froze the window once more after each of these.
+
 ## 0.24.1 — 2026-12-28
 
 ### Fixed
