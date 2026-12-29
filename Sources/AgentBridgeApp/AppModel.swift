@@ -1972,6 +1972,8 @@ final class AppModel {
         isSavingProviderHandoff = true
         defer { isSavingProviderHandoff = false }
         errorMessage = nil
+        /// Why shared memory, turned on for this handoff, could not be turned off again.
+        var sharedMemoryRestoreError: Error?
 
         do {
             let targetProfileID = selectedProfileIDs[targetProvider] ?? AccountProfile.defaultID(for: targetProvider)
@@ -2019,8 +2021,12 @@ final class AppModel {
             } catch {
                 // Nothing was continued, so the account keeps the setting it had.
                 if !targetProfile.allowsSharedMemory {
-                    try service.setAccountSharedMemoryAllowed(id: targetProfile.id, allowed: false)
-                    accountProfiles[targetProvider] = try service.accountProfiles(provider: targetProvider)
+                    do {
+                        try service.setAccountSharedMemoryAllowed(id: targetProfile.id, allowed: false)
+                    } catch {
+                        sharedMemoryRestoreError = error
+                    }
+                    if let profiles = try? service.accountProfiles(provider: targetProvider) { accountProfiles[targetProvider] = profiles }
                 }
                 throw error
             }
@@ -2049,6 +2055,12 @@ final class AppModel {
             }
         } catch {
             errorMessage = error.localizedDescription
+            if let sharedMemoryRestoreError {
+                errorMessage = localized(error.localizedDescription) + "\n\n" + localizedFormat(
+                    "Shared memory could not be turned off again for this account, so it is still on: %@",
+                    localized(sharedMemoryRestoreError.localizedDescription)
+                )
+            }
             status = localized("Could not save the quick continuation.")
         }
     }

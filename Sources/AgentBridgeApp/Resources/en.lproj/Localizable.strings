@@ -1639,6 +1639,7 @@
 "Wait for the current provider run to finish before saving a handoff." = "Wait for the current provider run to finish before saving a handoff.";
 "Choose a different provider for the handoff target." = "Choose a different provider for the handoff target.";
 "Shared memory was turned off for this account in the meantime. Click the button again to turn it on and continue." = "Shared memory was turned off for this account in the meantime. Click the button again to turn it on and continue.";
+"Shared memory could not be turned off again for this account, so it is still on: %@" = "Shared memory could not be turned off again for this account, so it is still on: %@";
 "The project memory no longer matches this conversation’s repository and pinned commit." = "The project memory no longer matches this conversation’s repository and pinned commit.";
 "Cross-provider continuation handoff" = "Cross-provider continuation handoff";
 "Created: %@" = "Created: %@";

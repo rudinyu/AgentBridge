@@ -25,11 +25,11 @@ extension AgentBridgeCLI {
     static func readImages(at paths: [String]) throws -> [Data] {
         try paths.map { path in
             let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+            let unreadable = AgentBridgeError.invalidInput("The image \(path) could not be read.")
             guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
-                  let handle = try? FileHandle(forReadingFrom: url),
-                  let data = try? handle.read(upToCount: ChatImagePayload.maximumBytes + 1) else {
-                throw AgentBridgeError.invalidInput("The image \(path) could not be read.")
-            }
+                  let handle = try? FileHandle(forReadingFrom: url) else { throw unreadable }
+            defer { try? handle.close() }
+            guard let data = try? handle.read(upToCount: ChatImagePayload.maximumBytes + 1) else { throw unreadable }
             do {
                 return try ChatImagePayload(data: data).data
             } catch {

@@ -431,6 +431,29 @@ final class UsageLimitContinuationTests: XCTestCase {
         }
     }
 
+    func testOneWithoutItsRequestIsCancelledAndTheOthersAreStillSent() async throws {
+        let fixture = try makeFixture()
+        let a = try await session(fixture), b = try await session(fixture)
+        for session in [a, b] {
+            try await fail(session, in: fixture)
+            try askToContinue(session, in: fixture)
+        }
+        // Another failure in the meantime, which is not a limit, replaces the kept request.
+        fixture.continuations.requestFailed(
+            .message(typed: "", prompt: "", images: []), target: .session(a.id), error: AgentBridgeError.processTimedOut
+        )
+        XCTAssertNotNil(fixture.continuations.pending[.session(a.id)])
+        try fixture.answer("ok")
+        fixture.clock.advance(to: fixture.due)
+        XCTAssertNil(fixture.continuations.pending[.session(a.id)], "It is not left waiting for its turn.")
+        XCTAssertEqual(fixture.continuations.cancellations[.session(a.id)], .removed)
+        try await waitUntil { fixture.requests().count == 3 && !fixture.model.isRunning }
+        XCTAssertTrue(fixture.continuations.pending.isEmpty)
+        XCTAssertTrue(fixture.clock.waiting.isEmpty)
+        XCTAssertEqual(try kinds(a.id, in: fixture), ["usage.continuation.scheduled", "usage.continuation.cancelled"])
+        XCTAssertEqual(try kinds(b.id, in: fixture), ["usage.continuation.scheduled", "usage.continuation.sent"])
+    }
+
     func testRemovingTheSessionCancelsIt() async throws {
         let fixture = try makeFixture()
         let a = try await session(fixture)

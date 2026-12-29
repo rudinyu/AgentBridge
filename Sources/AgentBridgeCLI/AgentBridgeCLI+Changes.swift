@@ -280,8 +280,6 @@ extension AgentBridgeCLI {
         print("Nothing was merged.")
     }
 
-    /// Prints the CI results of the session's pull request; with `--failed-log`
-    /// also what the failed GitHub Actions checks printed.
     /// Prints the block alone to standard output, so it can be piped into
     /// `changes draft`; what the user should know goes to standard error.
     static func changesIssue(_ arguments: [String], service: BridgeService) async throws {
@@ -301,6 +299,8 @@ extension AgentBridgeCLI {
         print(GitHubIssueRequest.block(for: issue.reference, title: issue.title, text: issue.text))
     }
 
+    /// Prints the CI results of the session's pull request; with `--failed-log`
+    /// also what the failed GitHub Actions checks printed.
     static func changesChecks(_ arguments: [String], service: BridgeService) async throws {
         guard arguments.count == 2 || (arguments.count == 3 && arguments[2] == "--failed-log"),
               let sessionID = UUID(uuidString: arguments[1]) else {

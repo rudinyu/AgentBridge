@@ -137,8 +137,10 @@ extension BridgeService {
             )
         } catch {
             // Git may have moved the branch although it was reported as failed. The saved
-            // commit is then recognized by the next attempt, and its files must stay.
-            if try await publishingGitText(["-C", worktree.path, "rev-parse", "--verify", "HEAD^{commit}"]).lowercased() != commit {
+            // commit is then recognized by the next attempt, and its files must stay. The
+            // same holds when HEAD cannot be read: the next attempt puts back what is needed.
+            let head = try? await publishingGitText(["-C", worktree.path, "rev-parse", "--verify", "HEAD^{commit}"]).lowercased()
+            if let head, head != commit {
                 try await workspaceManager.restoreApplyWorktree(worktree, to: plan.tip, abandoning: commit)
                 session.pendingUpdateCommit = nil
                 try saveUpdateProgress(&session)

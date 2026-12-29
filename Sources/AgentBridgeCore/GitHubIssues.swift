@@ -15,6 +15,21 @@ public struct GitHubIssueReference: Codable, Equatable, Hashable, Sendable {
         self.number = number
     }
 
+    /// A saved reference is checked again, as a file can be edited: it must be
+    /// what its own address names.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            host: try container.decode(String.self, forKey: .host),
+            owner: try container.decode(String.self, forKey: .owner),
+            repository: try container.decode(String.self, forKey: .repository),
+            number: try container.decode(Int.self, forKey: .number)
+        )
+        guard case .reference(let named)? = try? BridgeService.issueRequest(url), named.isSameIssue(as: self) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "not the address of a GitHub issue"))
+        }
+    }
+
     /// `owner/repo`, with the host in front when it is not github.com.
     public var repositoryName: String { host == "github.com" ? "\(owner)/\(repository)" : "\(host)/\(owner)/\(repository)" }
     public var text: String { "\(repositoryName)#\(number)" }

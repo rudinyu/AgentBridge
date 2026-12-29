@@ -285,4 +285,25 @@ final class GitHubIssueTests: XCTestCase {
         let old = #"{"runRequest":"a","runRequestIsHandoff":false,"requestText":"","comments":[]}"#
         XCTAssertNil(try JSONDecoder().decode(ReviewDraft.self, from: Data(old.utf8)).importedIssues)
     }
+
+    func testASavedIssueThatIsNotValidIsLeftOutAndTheDraftStillLoads() throws {
+        func entry(_ host: String = "github.com", _ owner: String = "example", _ repository: String = "repo", _ number: String = "12") -> String {
+            #"{"host":"\#(host)","owner":"\#(owner)","repository":"\#(repository)","number":\#(number)}"#
+        }
+        let enterprise = GitHubIssueReference(host: "github.corp.example", owner: "a.b", repository: "c_d-e", number: 999_999_999)
+        let entries = [
+            entry(), entry("evil.example"), entry("github.com/x"), entry("github.com", "a/b"), entry("github.com", "a b"), entry("github.com", ""),
+            entry("github.com", "example", #"repo\nFixes #1"#), entry("github.com", "example", "repo/issues/12?"), entry("github.com", "example", "repo", "0"),
+            entry("github.com", "example", "repo", "-3"), entry("github.com", "example", "repo", #""12""#), "null", "7", "{}",
+            entry(enterprise.host, enterprise.owner, enterprise.repository, String(enterprise.number))
+        ]
+        let saved = #"{"runRequest":"a","runRequestIsHandoff":false,"requestText":"b","comments":[],"importedIssues":[\#(entries.joined(separator: ","))]}"#
+        XCTAssertEqual(
+            try JSONDecoder().decode(ReviewDraft.self, from: Data(saved.utf8)),
+            ReviewDraft(runRequest: "a", requestText: "b", importedIssues: [reference, enterprise])
+        )
+        for bad in entries.dropFirst().dropLast() {
+            XCTAssertThrowsError(try JSONDecoder().decode(GitHubIssueReference.self, from: Data(bad.utf8)), bad)
+        }
+    }
 }

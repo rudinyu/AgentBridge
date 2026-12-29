@@ -161,7 +161,8 @@ final class UsageLimitContinuationModel {
         cancellations[target] = nil
     }
 
-    /// The model of a closed window can live on for a while, but nobody could see
+    /// Only for a window that really closes, as this cancels everything (see
+    /// `WindowCloseObserver`). Its model can live on for a while, but nobody could see
     /// or cancel what it sends.
     func windowClosed() {
         for target in pending.keys { cancel(target, because: .windowClosed) }
@@ -230,13 +231,18 @@ final class UsageLimitContinuationModel {
         let now = clock.now()
         let due = pending.filter { !$0.value.isInLine && $0.value.date <= now }.sorted { $0.value.date < $1.value.date }
         for (target, entry) in due {
+            guard let profileID = failed[target]?.snapshot.profileID else {
+                // Its request is gone, so nothing could ever send it.
+                cancel(target, because: .removed)
+                app.reportCancelledContinuation(of: target, .removed)
+                continue
+            }
             if !entry.wasDelayedAfterSleep, now.timeIntervalSince(entry.date) > Self.delayAfterSleep {
                 pending[target]?.wasDelayedAfterSleep = true
                 pending[target]?.date = now.addingTimeInterval(Self.delayAfterSleep)
                 continue
             }
             pending[target]?.isInLine = true
-            guard let profileID = failed[target]?.snapshot.profileID else { continue }
             // Without the window, its turn passes and nothing is sent.
             Task { @MainActor [weak self, line] in
                 await line.enter(profileID)

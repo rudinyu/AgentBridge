@@ -53,6 +53,23 @@ public struct ReviewDraft: Codable, Equatable, Sendable {
         self.importedIssues = importedIssues
     }
 
+    /// An issue that is not valid is left out, so that it cannot cost the user the rest.
+    private struct SavedIssue: Decodable {
+        let reference: GitHubIssueReference?
+        init(from decoder: Decoder) { reference = try? GitHubIssueReference(from: decoder) }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        runRequest = try container.decode(String.self, forKey: .runRequest)
+        runRequestIsHandoff = try container.decode(Bool.self, forKey: .runRequestIsHandoff)
+        requestText = try container.decode(String.self, forKey: .requestText)
+        insertedBlock = try container.decodeIfPresent(String.self, forKey: .insertedBlock)
+        comments = try container.decode([DiffReviewComment].self, forKey: .comments)
+        editor = try container.decodeIfPresent(Editor.self, forKey: .editor)
+        importedIssues = try container.decodeIfPresent([SavedIssue].self, forKey: .importedIssues)?.compactMap(\.reference)
+    }
+
     /// Nothing the user would miss: an inserted block is only a note about the text.
     /// Imported issues outlast the request text, which is cleared long before the pull request.
     public var isEmpty: Bool {

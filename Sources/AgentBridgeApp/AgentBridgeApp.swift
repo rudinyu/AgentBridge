@@ -49,6 +49,6 @@ struct ContentView: View {
 
     var body: some View {
         MainWindowView(model: owner.model)
-            .onDisappear { owner.model.usageLimits.continuations.windowClosed() }
+            .background(WindowCloseObserver { [model = owner.model] in model.usageLimits.continuations.windowClosed() })
     }
 }

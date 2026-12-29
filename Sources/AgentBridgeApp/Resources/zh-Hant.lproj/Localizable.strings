@@ -1639,6 +1639,7 @@
 "Wait for the current provider run to finish before saving a handoff." = "請等待目前的供應商執行完成，再儲存交接。";
 "Choose a different provider for the handoff target." = "請為交接目標選擇不同的供應商。";
 "Shared memory was turned off for this account in the meantime. Click the button again to turn it on and continue." = "此帳戶的共用記憶在這段期間被關閉。再按一次按鈕即可開啟並接續。";
+"Shared memory could not be turned off again for this account, so it is still on: %@" = "無法將此帳戶的共用記憶重新關閉，因此仍為開啟狀態：%@";
 "The project memory no longer matches this conversation’s repository and pinned commit." = "專案共用記憶已不符合此對話的儲存庫與固定提交版本。";
 "Cross-provider continuation handoff" = "跨供應商接續交接";
 "Created: %@" = "建立時間：%@";

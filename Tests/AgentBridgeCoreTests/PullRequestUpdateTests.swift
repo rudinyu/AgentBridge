@@ -436,6 +436,49 @@ final class PullRequestUpdateTests: XCTestCase {
         XCTAssertEqual(try fixture.remoteTip(), commit)
     }
 
+    func testAFailureKeepsItsReasonAndTheFilesWhenHeadCannotBeRead() async throws {
+        let fixture = try await makeFixture()
+        try fixture.write("fixed\n", "source.txt")
+        try await fixture.verify()
+        let gitFolder = URL(fileURLWithPath: try fixture.inWorktree("rev-parse", "--absolute-git-dir"))
+        let headFile = gitFolder.appendingPathComponent("HEAD"), head = try Data(contentsOf: headFile)
+        // The branch cannot be moved, and signing, the last thing before the files
+        // change, leaves HEAD at a branch that does not exist.
+        let lock = fixture.source.appendingPathComponent(".git/refs/heads/\(Self.branch).lock")
+        try Data().write(to: lock)
+        let signer = fixture.root.appendingPathComponent("signer")
+        try Data("""
+        #!/bin/sh
+        cat > /dev/null
+        echo 'ref: refs/heads/missing' > '\(headFile.path)'
+        printf '\\n[GNUPG:] SIG_CREATED \\n' >&2
+        printf -- '-----BEGIN PGP SIGNATURE-----\\n\\ntest\\n-----END PGP SIGNATURE-----\\n'
+        """.utf8).write(to: signer)
+        XCTAssertEqual(chmod(signer.path, 0o755), 0)
+        try FixtureGit.run(["-C", fixture.source.path, "config", "commit.gpgsign", "true"])
+        try FixtureGit.run(["-C", fixture.source.path, "config", "gpg.program", signer.path])
+        do {
+            try await fixture.update()
+            XCTFail("The update did not fail.")
+        } catch AgentBridgeError.pullRequestStepFailed(let step, let reason) {
+            XCTAssertEqual(step, .commit)
+            XCTAssertTrue(reason.contains(".lock"), reason)
+        }
+        XCTAssertThrowsError(try fixture.inWorktree("rev-parse", "--verify", "HEAD^{commit}"))
+        let source = fixture.worktree.appendingPathComponent("source.txt")
+        XCTAssertEqual(try String(contentsOf: source, encoding: .utf8), "fixed\n", "Nothing is put back.")
+        XCTAssertNotNil(try fixture.session().pendingUpdateCommit)
+
+        // The next attempt recognizes what was left.
+        try head.write(to: headFile)
+        try FileManager.default.removeItem(at: lock)
+        try FixtureGit.run(["-C", fixture.source.path, "config", "--unset", "commit.gpgsign"])
+        let commit = try await fixture.update().commit
+        XCTAssertEqual(try fixture.inWorktree("rev-parse", "HEAD^"), fixture.first)
+        XCTAssertEqual(try fixture.remoteTip(), commit)
+        XCTAssertNil(try fixture.session().pendingUpdateCommit)
+    }
+
     func testAFailedPushIsRetriedWithoutASecondCommitAlsoAfterARestart() async throws {
         let fixture = try await makeFixture()
         try fixture.write("fixed\n", "source.txt")
