@@ -89,6 +89,26 @@ final class ChangeWorkflowTests: XCTestCase {
         XCTAssertEqual(try FixtureGit.run(["-C", fixture.sourceURL.path, "status", "--porcelain"]), "")
     }
 
+    func testRestoringAllRefusesADiffThatWasNotReviewed() async throws {
+        let fixture = try await makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.rootURL) }
+        let file = URL(fileURLWithPath: fixture.session.workspacePath, isDirectory: true).appendingPathComponent("source.txt")
+        let original = try String(contentsOf: file, encoding: .utf8)
+        try Data("reviewed\n".utf8).write(to: file)
+        let digest = try await fixture.service.changesDiff(sessionID: fixture.session.id).digest
+        try Data("changed since\n".utf8).write(to: file)
+        do {
+            try await fixture.service.restoreAllChanges(sessionID: fixture.session.id, reviewedDiffDigest: digest)
+            XCTFail("It restored changes that were not reviewed.")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "The changes are no longer the ones that were shown. Review the current diff and try again.")
+        }
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "changed since\n")
+        try Data("reviewed\n".utf8).write(to: file)
+        try await fixture.service.restoreAllChanges(sessionID: fixture.session.id, reviewedDiffDigest: digest)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), original)
+    }
+
     func testReviewingChangesStillWorksWhileTheRunLimitIsReached() async throws {
         // The App asks for the diff of the selected session on every refresh, and the
         // user must still be able to inspect, restore and export while three runs are

@@ -740,8 +740,11 @@ final class AppModel {
     /// The user's own actions need the lease too, so they wait for a load that is
     /// reading (`waitForChangeDiff`), and none starts until they are done.
     private func refreshChangeDiffIfNeeded(for selectedSessionID: UUID) {
-        // What is shown stays; the action asks again when it is done.
-        guard !sessionsWithAction.contains(selectedSessionID) else { return }
+        // What is shown stays; the action asks again when it is done. Drafting a
+        // plan and verifying do not change the files either, and a cleared diff
+        // would have to be drawn again from nothing.
+        guard !sessionsWithAction.contains(selectedSessionID), !changes.isDrafting(selectedSessionID),
+              !changes.verifyingSessionIDs.contains(selectedSessionID) else { return }
         guard changeDiffIsWanted(for: selectedSessionID) else {
             changes.clearChangeDiff()
             changeDiffReloadsRequested.remove(selectedSessionID)

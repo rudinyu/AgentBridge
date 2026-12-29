@@ -2360,3 +2360,9 @@
 "%@ usage limit should have reset" = "%@ usage limit should have reset";
 "You can try again in %@." = "You can try again in %@.";
 "You can try again in your chat." = "You can try again in your chat.";
+"Discard all changes of this session?" = "Discard all changes of this session?";
+"Changed files that will be discarded from the isolated workspace: %@. AgentBridge cannot bring them back unless you exported the patch first. The source repository is not changed." = "Changed files that will be discarded from the isolated workspace: %@. AgentBridge cannot bring them back unless you exported the patch first. The source repository is not changed.";
+"Show diff" = "Show diff";
+"Show the diff of %@" = "Show the diff of %@";
+"Files whose diff is collapsed and not shown yet: %@ of %@. Accepting or applying includes them." = "Files whose diff is collapsed and not shown yet: %@ of %@. Accepting or applying includes them.";
+"Show more diffs" = "Show more diffs";

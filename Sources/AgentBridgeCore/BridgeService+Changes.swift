@@ -109,11 +109,14 @@ extension BridgeService {
         ))
     }
 
-    public func restoreAllChanges(sessionID: UUID) async throws {
+    public func restoreAllChanges(sessionID: UUID, reviewedDiffDigest: String? = nil) async throws {
         let lease = try store.acquireRunLease(for: sessionID)
         defer { withExtendedLifetime(lease) {} }
         var session = try loadSession(sessionID)
         try requireIsolatedChangesSession(session)
+        if reviewedDiffDigest != nil {
+            try requireReviewedDiff(await workspaceManager.diff(for: session), reviewedDigest: reviewedDiffDigest)
+        }
         try await workspaceManager.restoreAllChanges(for: session)
         clearChangeAcceptanceState(&session)
         session.updatedAt = Date()

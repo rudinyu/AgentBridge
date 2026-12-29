@@ -2360,3 +2360,9 @@
 "%@ usage limit should have reset" = "%@ 用量上限應已重置";
 "You can try again in %@." = "你可以在 %@ 再試一次。";
 "You can try again in your chat." = "你可以在聊天中再試一次。";
+"Discard all changes of this session?" = "要捨棄這個工作階段的所有變更嗎？";
+"Changed files that will be discarded from the isolated workspace: %@. AgentBridge cannot bring them back unless you exported the patch first. The source repository is not changed." = "隔離工作區中將捨棄的變更檔案：%@ 個。除非你已先匯出補丁，否則 AgentBridge 無法復原這些變更。來源儲存庫不會改變。";
+"Show diff" = "顯示差異";
+"Show the diff of %@" = "顯示 %@ 的差異";
+"Files whose diff is collapsed and not shown yet: %@ of %@. Accepting or applying includes them." = "差異仍收合、尚未顯示的檔案：%@ 個（共 %@ 個）。接受或套用時也會包含這些檔案。";
+"Show more diffs" = "顯示更多差異";
