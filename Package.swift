@@ -35,6 +35,7 @@ let package = Package(
             swiftSettings: strictConcurrency
         ),
         .testTarget(name: "AgentBridgeCoreTests", dependencies: ["AgentBridgeCore"], resources: [.process("Fixtures")]),
+        .testTarget(name: "AgentBridgeCLITests", dependencies: ["AgentBridgeCLI", "AgentBridgeCore"]),
         .testTarget(name: "AgentBridgeAppTests", dependencies: ["AgentBridgeApp", "AgentBridgeCore"]),
         .testTarget(
             name: "AgentBridgeTerminalCaptureTests",

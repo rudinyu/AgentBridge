@@ -131,7 +131,13 @@ final class AppModel {
     @ObservationIgnored private(set) var refreshGeneration = 0
     @ObservationIgnored private var isRefreshingInBackground = false
     private var store: AuditStore?
-    @ObservationIgnored private(set) var activeRunFlags: [UUID: CancellationFlag] = [:]
+    @ObservationIgnored private(set) var activeRunFlags: [UUID: CancellationFlag] = [:] {
+        didSet {
+            for id in activeRunFlags.keys where oldValue[id] == nil { usageLimits.continuations.workStarted(in: .session(id)) }
+        }
+    }
+    /// Runs and verifications this window has going, of at most three.
+    var runningTaskCount: Int { activeRunFlags.count }
     @ObservationIgnored private var autonomousCancellationFlags: [UUID: CancellationFlag] = [:]
     /// Sessions with a change-diff loader running: loading, or pausing before a
     /// requested reload. Loading holds the session's run lease, so a second load
@@ -286,6 +292,7 @@ final class AppModel {
         setupWizard.attach(to: self)
         usage.attach(to: self)
         chats.attach(to: self)
+        usageLimits.continuations.attach(to: self)
         changes.attach(to: self)
         localHelper.attach(to: self)
         extensions.attach(to: self)
@@ -315,13 +322,17 @@ final class AppModel {
 
     /// An `AppModel` backed by an explicit store and service, for tests. It never
     /// reads the user's real data root or saved preferences.
-    init(store: AuditStore, service: BridgeService) {
+    init(store: AuditStore, service: BridgeService, continuations: UsageLimitContinuationModel? = nil) {
         appLanguage = .english
         workNotifier = WorkNotifier(defaults: nil)
-        usageLimits = UsageLimitModel(reminders: UsageLimitReminders(center: .none))
+        usageLimits = UsageLimitModel(
+            reminders: UsageLimitReminders(center: .none),
+            continuations: continuations ?? UsageLimitContinuationModel(line: UsageLimitContinuationLine())
+        )
         setupWizard.attach(to: self)
         usage.attach(to: self)
         chats.attach(to: self)
+        usageLimits.continuations.attach(to: self)
         changes.attach(to: self)
         localHelper.attach(to: self)
         extensions.attach(to: self)
@@ -1092,7 +1103,7 @@ final class AppModel {
             throw AgentBridgeError.invalidInput(localized("Choose a workspace folder before previewing context."))
         }
         let localSettings = sessions.first(where: { $0.id == sessionID })?.provider == .local ? settings.localModel : nil
-        return try service.previewProjectContext(
+        return try await service.previewProjectContext(
             sessionID: sessionID,
             currentPrompt: currentPrompt,
             settings: localSettings
@@ -1434,8 +1445,32 @@ final class AppModel {
         selectedSessionID == sessionID && changes.drafts.draft(for: sessionID).runRequest == text
     }
 
+    /// The images that may be added beside `count` others, with a message if some may not.
+    func imagesThatFit(_ images: [PendingImageAttachment], beside count: Int) -> [PendingImageAttachment] {
+        let limit = ChatImagePayload.maximumImagesPerTurn
+        let room = max(0, limit - count)
+        if images.count > room {
+            errorMessage = localizedFormat("A message can carry at most %@ images.", String(limit))
+        }
+        return Array(images.prefix(room))
+    }
+
+    /// Adds images to a project session's unsent request, up to the limit.
+    func addProjectImages(_ images: [PendingImageAttachment], to field: SessionReviewDraft.Field, sessionID: UUID) {
+        let draft = changes.drafts.draft(for: sessionID)
+        draft.addImages(imagesThatFit(images, beside: draft.images(in: field).count), to: field)
+    }
+
+    /// What Send sends in a project conversation: as in a chat, images may go
+    /// without a text of the user's.
+    func projectPrompt(for sessionID: UUID) -> String? {
+        let draft = changes.drafts.draft(for: sessionID)
+        if draft.hasRunRequest { return draft.runRequest }
+        return draft.runImages.isEmpty ? nil : localized("Please look at the attached image.")
+    }
+
     func runPrompt() {
-        guard let service, let session = selectedSession else { errorMessage = "Select a session."; return }
+        guard service != nil, let session = selectedSession else { errorMessage = "Select a session."; return }
         guard session.policy.accessMode == .readOnly else {
             errorMessage = session.policy.accessMode == .isolatedChanges
                 ? "For an isolated-changes session, create, review and approve a work plan before running changes."
@@ -1460,19 +1495,44 @@ final class AppModel {
             }
             apiRequest = APIUsageRequest(requestedBudgetUSD: budget, explicitlyAuthorized: true, apiKey: apiKey)
         }
-        let promptValue = changes.drafts.draft(for: session.id).runRequest
+        let typed = changes.drafts.draft(for: session.id).runRequest
+        sendProjectPrompt(
+            projectPrompt(for: session.id) ?? typed,
+            typed: typed,
+            images: changes.drafts.draft(for: session.id).runImages,
+            session: session,
+            apiRequest: apiRequest,
+            isAutomatic: false
+        )
+    }
+
+    /// Sends one message of a project conversation; the caller checked that it may.
+    /// On success `typed` and `images` leave the composer, unless the user changed
+    /// them. An automatic one leaves alone what the user may be looking at.
+    func sendProjectPrompt(
+        _ promptValue: String,
+        typed: String,
+        images: [PendingImageAttachment],
+        session: SessionRecord,
+        apiRequest: APIUsageRequest?,
+        isAutomatic: Bool,
+        onEnd: @escaping @MainActor () -> Void = {}
+    ) {
+        guard let service else { return onEnd() }
         recentProjectPrompts[session.id] = promptValue
         let cancellation = CancellationFlag()
         activeRunFlags[session.id] = cancellation
         activeRunSessionID = session.id
         isRunning = !activeRunFlags.isEmpty
-        errorMessage = nil
-        outputText = ""
+        if !isAutomatic {
+            errorMessage = nil
+            outputText = ""
+            apiKey = ""
+            confirmAPIRun = false
+        }
         status = session.provider == .local
             ? localized("Sending to the configured local model…")
             : (settings.usageMode == .api ? "Checking and reserving the budget…" : "Running…")
-        apiKey = ""
-        confirmAPIRun = false
         Task { @MainActor [self] in
             defer {
                 activeRunFlags.removeValue(forKey: session.id)
@@ -1480,10 +1540,11 @@ final class AppModel {
                 activeRunSessionID = activeRunFlags.keys.first
                 refresh(forceUsageStatistics: true)
                 refreshSelectedEvents()
-                apiKey = ""
+                if !isAutomatic { apiKey = "" }
+                onEnd()
             }
             do {
-                let output = try await service.runReadOnly(sessionID: session.id, prompt: promptValue, apiRequest: apiRequest, cancellation: cancellation) { [weak self] message in
+                let output = try await service.runReadOnly(sessionID: session.id, prompt: promptValue, images: images.map(\.data), apiRequest: apiRequest, cancellation: cancellation) { [weak self] message in
                     Task { @MainActor [weak self] in
                         self?.status = message
                         self?.refreshSelectedEvents()
@@ -1492,9 +1553,13 @@ final class AppModel {
                 outputText = output.text
                 status = "Response finished."
                 noteRunSucceeded(session, usedSubscription: apiRequest == nil)
-                changes.drafts.draft(for: session.id).clearRunRequest(ifStill: promptValue)
+                changes.drafts.draft(for: session.id).clearRunRequest(ifStill: typed)
+                changes.drafts.draft(for: session.id).removeImages(Set(images.map(\.id)), from: .run)
             } catch {
                 reportRunFailure(of: session, error: error)
+                if apiRequest == nil {
+                    usageLimits.continuations.requestFailed(.message(typed: typed, prompt: promptValue, images: images), target: .session(session.id), error: error)
+                }
                 status = "Run ended."
             }
         }
@@ -1528,6 +1593,7 @@ final class AppModel {
             errorMessage = "Enter the change request for the assistant."
             return
         }
+        let images = changes.drafts.draft(for: session.id).runImages
         let localPaths = changes.selectedLocalPaths.sorted()
         let localNewPaths = changes.localNewFilePaths
         let cancellation = CancellationFlag()
@@ -1560,6 +1626,7 @@ final class AppModel {
                     let result = try await service.runLocalChanges(
                         sessionID: session.id,
                         request: promptValue,
+                        images: images.map(\.data),
                         planID: plan.id,
                         reviewedDigest: plan.reviewDigest,
                         filePaths: localPaths,
@@ -1574,6 +1641,7 @@ final class AppModel {
                     let output = try await service.runChanges(
                         sessionID: session.id,
                         prompt: promptValue,
+                        images: images.map(\.data),
                         planID: plan.id,
                         reviewedDigest: plan.reviewDigest,
                         cancellation: cancellation
@@ -1587,6 +1655,7 @@ final class AppModel {
                     noteRunSucceeded(session)
                 }
                 changes.drafts.draft(for: session.id).clearRunRequest(ifStill: promptValue)
+                changes.drafts.draft(for: session.id).removeImages(Set(images.map(\.id)), from: .run)
                 status = session.provider == .local ? "The Local model changes are ready; review the full file diff." : "The CLI reported the change run finished; review the full file diff."
                 succeeded = true
             } catch {
@@ -1671,7 +1740,7 @@ final class AppModel {
             errorMessage = localized("Changes are locked while an autonomous workflow is active.")
             return
         }
-        guard let service, let session = selectedSession, session.policy.accessMode == .isolatedChanges else {
+        guard service != nil, let session = selectedSession, session.policy.accessMode == .isolatedChanges else {
             errorMessage = "Create an isolated-changes session first."
             return
         }
@@ -1688,13 +1757,33 @@ final class AppModel {
             errorMessage = "Describe what should change before drafting a plan."
             return
         }
-        let fieldsAtStart = changes.planFields
+        sendPlanDraft(
+            request,
+            images: changes.drafts.draft(for: session.id).requestImages,
+            fieldsAtStart: changes.planFields,
+            session: session,
+            isAutomatic: false
+        )
+    }
+
+    /// Sends one request that drafts a plan; the caller checked that it may.
+    /// `fieldsAtStart` is what the user agreed to replace, so newer text in the
+    /// plan form is kept until they are asked.
+    func sendPlanDraft(
+        _ request: String,
+        images: [PendingImageAttachment],
+        fieldsAtStart: ChangePlanDraftFill.Fields,
+        session: SessionRecord,
+        isAutomatic: Bool,
+        onEnd: @escaping @MainActor () -> Void = {}
+    ) {
+        guard let service else { return onEnd() }
         let cancellation = CancellationFlag()
         activeRunFlags[session.id] = cancellation
         activeRunSessionID = session.id
         isRunning = true
         changes.draftingSessionIDs.insert(session.id)
-        errorMessage = nil
+        if !isAutomatic { errorMessage = nil }
         status = "Drafting a change plan with one read-only request…"
         Task { @MainActor [self] in
             defer {
@@ -1704,12 +1793,14 @@ final class AppModel {
                 changes.draftingSessionIDs.remove(session.id)
                 refresh()
                 refreshSelectedEvents()
+                onEnd()
             }
             do {
                 try await waitForChangeDiff(of: session.id, cancellation: cancellation)
                 let draft = try await service.draftChangePlan(
                     sessionID: session.id,
                     request: request,
+                    images: images.map(\.data),
                     cancellation: cancellation
                 ) { [weak self] message in
                     Task { @MainActor [weak self] in
@@ -1717,6 +1808,9 @@ final class AppModel {
                     }
                 }
                 noteRunSucceeded(session)
+                if !changes.drafts.draft(for: session.id).carryImagesToRun(images) {
+                    errorMessage = localizedFormat("Some images of the plan request were not added to the run request, which can carry at most %@.", String(ChatImagePayload.maximumImagesPerTurn))
+                }
                 guard selectedSessionID == session.id else {
                     changes.keepDraft(draft, fieldsAtStart: fieldsAtStart, for: session.id)
                     status = "The drafted plan is ready. Select its session again to see it in the plan form."
@@ -1725,6 +1819,7 @@ final class AppModel {
                 changes.receiveDraft(draft, fieldsAtStart: fieldsAtStart)
             } catch {
                 reportRunFailure(of: session, error: error)
+                usageLimits.continuations.requestFailed(.planDraft(request: request, images: images, fieldsAtStart: fieldsAtStart), target: .session(session.id), error: error)
                 status = "Drafting the plan ended."
             }
         }
@@ -1837,24 +1932,8 @@ final class AppModel {
         }
     }
 
-    func setProviderHandoffTargetMemorySharing(_ allowed: Bool) {
-        guard !isSavingProviderHandoff, !isSwitchingTarget else { return }
-        guard !hasActiveAutonomousWorkflow, !chats.hasActiveDiscussionOperation else {
-            errorMessage = localized("Provider and account settings are locked while a discussion request is active.")
-            return
-        }
-        guard let service, let profile = selectedProviderHandoffTargetProfile else { return }
-        do {
-            try service.setAccountSharedMemoryAllowed(id: profile.id, allowed: allowed)
-            accountProfiles[selectedProviderHandoffTarget] = try service.accountProfiles(provider: selectedProviderHandoffTarget)
-            status = localized(allowed
-                ? "This account can now load and save shared project memory."
-                : "This account will not load or save shared project memory.")
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
+    /// Continues in the target account in one action. When the user turned shared
+    /// memory off for that account, the button says that this turns it on again.
     func quickContinueAndSwitch() {
         guard !isSavingProviderHandoff, !isSwitchingTarget else { return }
         guard let service, let source = selectedSession else {
@@ -1888,6 +1967,8 @@ final class AppModel {
         let next = userNext.isEmpty ? Self.localHandoffFallbackNextStep : userNext
         let suggestedPrompt = userSuggestedPrompt.isEmpty ? Self.localHandoffFallbackPrompt : userSuggestedPrompt
 
+        // What the button said when it was clicked.
+        let turnsOnSharedMemory = quickContinueTurnsOnSharedMemory
         isSavingProviderHandoff = true
         defer { isSavingProviderHandoff = false }
         errorMessage = nil
@@ -1899,8 +1980,9 @@ final class AppModel {
                 errorMessage = localized("The selected target account could not be found.")
                 return
             }
-            guard targetProfile.allowsSharedMemory else {
-                errorMessage = localized("The target account must allow shared project memory before switching.")
+            guard targetProfile.allowsSharedMemory || turnsOnSharedMemory else {
+                accountProfiles[targetProvider] = try service.accountProfiles(provider: targetProvider)
+                errorMessage = localized("Shared memory was turned off for this account in the meantime. Click the button again to turn it on and continue.")
                 return
             }
 
@@ -1919,16 +2001,29 @@ final class AppModel {
             let targetAccountName = displayName(of: targetProfile)
             try service.selectAccountProfile(id: targetProfile.id, provider: targetProvider)
             selectedProfileIDs[targetProvider] = targetProfile.id
-            accountProfiles[targetProvider] = try service.accountProfiles(provider: targetProvider)
-            let document = try service.saveProjectHandoffMarkdown(
-                sourceSessionID: source.id,
-                targetProvider: targetProvider,
-                targetProfileID: targetProfile.id,
-                done: done,
-                nextStep: next,
-                suggestedPrompt: suggestedPrompt,
-                usedLocalFallback: usedLocalFallback
-            )
+            if !targetProfile.allowsSharedMemory {
+                try service.setAccountSharedMemoryAllowed(id: targetProfile.id, allowed: true)
+            }
+            let document: ProjectHandoffMarkdownDocument
+            do {
+                accountProfiles[targetProvider] = try service.accountProfiles(provider: targetProvider)
+                document = try service.saveProjectHandoffMarkdown(
+                    sourceSessionID: source.id,
+                    targetProvider: targetProvider,
+                    targetProfileID: targetProfile.id,
+                    done: done,
+                    nextStep: next,
+                    suggestedPrompt: suggestedPrompt,
+                    usedLocalFallback: usedLocalFallback
+                )
+            } catch {
+                // Nothing was continued, so the account keeps the setting it had.
+                if !targetProfile.allowsSharedMemory {
+                    try service.setAccountSharedMemoryAllowed(id: targetProfile.id, allowed: false)
+                    accountProfiles[targetProvider] = try service.accountProfiles(provider: targetProvider)
+                }
+                throw error
+            }
             providerHandoffDocument = document
             providerHandoffScopeIdentifier = handoffScopeIdentifier
             continuations[source.id] = nil
@@ -2043,8 +2138,14 @@ final class AppModel {
         return accountProfiles[provider]?.first(where: { $0.id == profileID })
     }
 
-    var selectedProviderHandoffTargetAllowsMemory: Bool {
-        selectedProviderHandoffTargetProfile?.allowsSharedMemory == true
+    /// Memory is on for every account until the user turns it off.
+    var quickContinueTurnsOnSharedMemory: Bool {
+        selectedProviderHandoffTargetProfile?.allowsSharedMemory == false
+    }
+
+    /// The English source text; the view passes it through `localized`.
+    var quickContinueTitle: String {
+        quickContinueTurnsOnSharedMemory ? "Turn on shared memory and continue" : "Switch and continue"
     }
 
     var selectedAutonomousRun: AutonomousRunRecord? {
@@ -2248,7 +2349,7 @@ final class AppModel {
                 selectedSessionID = session.id
                 refreshSelectedEvents()
                 status = session.snapshotCommit == anchor.snapshotCommit
-                    ? "Session switched. Accounts that consented can load shared memory for the same commit."
+                    ? "Session switched. Accounts with shared memory on can load it for the same commit."
                     : "A new session was created for the current commit. A different commit uses separate shared memory."
                 onCompletion?(.success(session))
             } catch {

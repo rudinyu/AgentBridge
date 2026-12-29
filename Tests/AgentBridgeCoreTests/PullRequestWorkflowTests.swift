@@ -430,6 +430,11 @@ final class PullRequestWorkflowTests: XCTestCase {
         XCTAssertNil(session.pushedAt)
         XCTAssertNil(session.pullRequestURL)
         XCTAssertNil(session.verificationCommandLabel)
+        XCTAssertNil(session.appliedDiffDigest)
+        XCTAssertNil(session.pushedCommit)
+        XCTAssertNil(session.pendingUpdateCommit)
+        XCTAssertNil(session.lastPushedCommit)
+        XCTAssertFalse(session.hasUnfinishedPullRequestUpdate)
 
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -447,6 +452,12 @@ final class PullRequestWorkflowTests: XCTestCase {
         progressed.pushedAt = Date(timeIntervalSince1970: 1_800_000_000)
         progressed.pullRequestURL = "https://github.com/octo/app/pull/1"
         progressed.verificationCommandLabel = ".codex/ci.sh"
+        // Without the field added for updates, the applied commit is the pushed one.
+        XCTAssertEqual(progressed.lastPushedCommit, progressed.appliedCommit)
+        XCTAssertFalse(progressed.hasUnfinishedPullRequestUpdate)
+        progressed.appliedDiffDigest = String(repeating: "d", count: 64)
+        progressed.pushedCommit = String(repeating: "e", count: 40)
+        progressed.pendingUpdateCommit = String(repeating: "f", count: 40)
         XCTAssertEqual(try decoder.decode(SessionRecord.self, from: try encoder.encode(progressed)), progressed)
     }
 

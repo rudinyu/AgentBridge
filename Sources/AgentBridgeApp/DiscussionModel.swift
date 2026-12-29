@@ -220,12 +220,8 @@ final class DiscussionModel {
 
     /// Adds images to the draft of chat `id`, up to the limit per message.
     func addDraftImages(_ images: [PendingImageAttachment], to id: UUID) {
-        let limit = ChatImagePayload.maximumImagesPerTurn
-        let room = max(0, limit - draft(for: id).images.count)
-        if images.count > room {
-            app.errorMessage = app.localizedFormat("A message can carry at most %@ images.", String(limit))
-        }
-        updateDraft(for: id) { $0.images.append(contentsOf: images.prefix(room)) }
+        let fitting = app.imagesThatFit(images, beside: draft(for: id).images.count)
+        updateDraft(for: id) { $0.images.append(contentsOf: fitting) }
     }
 
     /// Whether the next turn of `discussion` may be shared: the account has to
@@ -248,10 +244,22 @@ final class DiscussionModel {
             id: id,
             prompt: message,
             images: sent.images.map(\.data),
-            isShareable: !sent.isKeptPrivate
+            isShareable: !sent.isKeptPrivate,
+            sent: sent
         ) { [weak self] succeeded in
             if succeeded { self?.clearSentDraft(sent, in: id) }
             onCompletion(succeeded)
+        }
+    }
+
+    /// Sends a turn that failed on a usage limit once more. `isShareable` is what it
+    /// was then: an account's sharing turned on since does not cover it.
+    func sendAgain(_ sent: DiscussionDraft, as message: String, isShareable: Bool, in id: UUID, onEnd: @escaping @MainActor () -> Void) {
+        sendDiscussionMessage(
+            id: id, prompt: message, images: sent.images.map(\.data), isShareable: isShareable, sent: sent, isAutomatic: true
+        ) { [weak self] succeeded in
+            if succeeded { self?.clearSentDraft(sent, in: id) }
+            onEnd()
         }
     }
 
@@ -270,6 +278,8 @@ final class DiscussionModel {
         prompt: String,
         images: [Data] = [],
         isShareable: Bool,
+        sent: DiscussionDraft? = nil,
+        isAutomatic: Bool = false,
         onCompletion: @escaping @MainActor (Bool) -> Void
     ) {
         guard let service = app.service,
@@ -290,11 +300,12 @@ final class DiscussionModel {
 
         let hasConsent = app.profileAllowsSharedMemory(provider: discussion.provider, profileID: discussion.accountProfileID)
         let cancellation = CancellationFlag()
+        app.usageLimits.continuations.workStarted(in: .chat(id))
         discussionCancellationFlags[id] = cancellation
         discussionProgress[id] = app.localized(discussion.provider == .local
             ? "Sending to the configured local model…"
             : "Sending with the official CLI subscription sign-in…")
-        app.errorMessage = nil
+        if !isAutomatic { app.errorMessage = nil }
 
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -349,6 +360,11 @@ final class DiscussionModel {
                 } else {
                     self.discussionProgress[id] = error.localizedDescription
                     self.app.reportTurnFailure(of: persistedDiscussion ?? discussion, profileID: discussion.accountProfileID, error: error)
+                    if let sent {
+                        self.app.usageLimits.continuations.requestFailed(
+                            .chat(sent: sent, message: message, isShareable: isShareable && hasConsent), target: .chat(id), error: error
+                        )
+                    }
                 }
                 onCompletion(false)
             }

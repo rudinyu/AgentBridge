@@ -58,6 +58,7 @@ extension MainWindowView {
                             Text("The saved plan is pending approval. Editing and saving it again clears any earlier approval.")
                                 .font(.caption2).foregroundStyle(.orange)
                         }
+                        runImagesNotice(session)
                     }
                 }
 
@@ -66,11 +67,7 @@ extension MainWindowView {
                 } else {
                     GroupBox("Run request") {
                         VStack(alignment: .leading, spacing: 8) {
-                            TextEditor(text: Bindable(model.changes.drafts.draft(for: session.id)).runRequest)
-                                .id(session.id)
-                                .font(.system(.body, design: .rounded))
-                                .frame(minHeight: 70, maxHeight: 120)
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
+                            runRequestEditor(session)
                             HStack {
                                 Button("Run approved changes") { model.runApprovedChanges() }
                                     .buttonStyle(.borderedProminent)
@@ -99,17 +96,30 @@ extension MainWindowView {
     func changePlanDraftRequest(_ session: SessionRecord) -> some View {
         let draft = model.changes.drafts.draft(for: session.id)
         return VStack(alignment: .leading, spacing: 6) {
-            TextField("What should change?", text: Bindable(draft).requestText, axis: .vertical)
-                .lineLimit(1...10)
-                .disabled(model.changes.isDraftingSelectedPlan)
-                // A new field per session, so an unfinished input-method
-                // composition cannot land in another session's request.
-                .id(session.id)
-                .modifier(CaretAtEndOnFocus())
+            ProjectRequestEditor(
+                model: model,
+                sessionID: session.id,
+                field: .plan,
+                placeholder: model.localized("What should change?"),
+                heights: 32...170,
+                isLocked: model.changes.isDraftingSelectedPlan
+            )
+            // A new field per session, so an unfinished input-method
+            // composition cannot land in another session's request.
+            .id(session.id)
+            Text("Type @ to name a project file. Paste, drop or attach images.")
+                .font(.caption2).foregroundStyle(.secondary)
             Text("Unsent text and comments are kept on this Mac, separately for each session, until you clear them or remove the session.")
                 .font(.caption2).foregroundStyle(.secondary)
             ReviewDraftStorageNotice(model: model, draft: draft)
                 .id(session.id)
+            HStack {
+                Button("Import GitHub Issue…") { model.changes.issues.begin(sessionID: session.id) }
+                    .disabled(model.changes.isDraftingSelectedPlan)
+                Text("Reads one issue with the GitHub CLI when you ask, and shows it before anything is added.")
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Button("Draft plan") { model.changes.requestChangePlanDraft() }
                     .disabled(model.isSwitchingTarget || !model.canStartAnotherRun || draft.requestText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (session.provider != .local && model.settings.usageMode != .subscription))
@@ -123,6 +133,10 @@ extension MainWindowView {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .sheet(isPresented: Bindable(model.changes.issues).isShowing) {
+            IssueImportSheet(model: model)
+                .environment(\.locale, model.appLanguage.locale)
+        }
         .alert(
             model.localized("Replace the plan fields with the draft?"),
             isPresented: Bindable(model.changes).confirmReplacingPlanFields
@@ -131,6 +145,33 @@ extension MainWindowView {
             Button(model.localized("Cancel"), role: .cancel) { model.changes.cancelReplacingPlanFields() }
         } message: {
             Text(model.localized("The title, summary and steps already have text. The draft replaces them; nothing is saved until you save the plan."))
+        }
+    }
+
+    /// The change run's request, for Codex, Claude and Local alike.
+    func runRequestEditor(_ session: SessionRecord) -> some View {
+        ProjectRequestEditor(
+            model: model,
+            sessionID: session.id,
+            field: .run,
+            placeholder: model.localized("Describe the change to run (type @ to name a project file)"),
+            heights: 70...120,
+            isLocked: false
+        )
+        .id(session.id)
+    }
+
+    /// Beside the approval: what goes with the run besides the plan and its text.
+    @ViewBuilder
+    func runImagesNotice(_ session: SessionRecord) -> some View {
+        let count = model.changes.drafts.draft(for: session.id).runImages.count
+        if count > 0 {
+            Label(
+                model.localizedFormat("Images attached to the run request: %@. They go along with the change run, which starts only after you approve the plan and run it. You can remove them there.", String(count)),
+                systemImage: "photo"
+            )
+            .font(.caption).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -191,17 +232,19 @@ extension MainWindowView {
                         .font(.caption2).foregroundStyle(.secondary)
                 } else if let preview = model.changes.localChangePreview {
                     localChangeBudgetLines(preview, canSelectBatch: !model.selectedSessionIsRunning)
+                    let named = preview.files.map(\.path).filter { !model.changes.selectedLocalPaths.contains($0) }
+                    if !named.isEmpty {
+                        Text(model.localizedFormat("Also sent, and may be changed, because the request names them with @: %@", named.joined(separator: ", ")))
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-                TextEditor(text: Bindable(model.changes.drafts.draft(for: session.id)).runRequest)
-                    .id(session.id)
-                    .font(.system(.body, design: .rounded))
-                    .frame(minHeight: 70, maxHeight: 120)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
+                runRequestEditor(session)
                     .onChange(of: model.changes.drafts.draft(for: session.id).runRequest) { _, _ in model.changes.refreshLocalPreviews() }
                 HStack {
                     Button("Generate changes with Local model") { model.runApprovedChanges() }
                         .buttonStyle(.borderedProminent)
-                        .disabled(model.isSwitchingTarget || !model.canStartAnotherRun || !model.changes.drafts.draft(for: session.id).hasRunRequest || (model.changes.selectedLocalPaths.isEmpty && model.changes.localNewFilePaths.isEmpty) || !model.changes.selectedChangePlanDraftMatchesSaved || !model.changes.selectedChangePlanIsApproved || model.changes.localChangePreview?.fitsAllBudgets != true)
+                        .disabled(model.isSwitchingTarget || !model.canStartAnotherRun || !model.changes.drafts.draft(for: session.id).hasRunRequest || (model.changes.localChangePreview?.files.isEmpty != false && model.changes.localNewFilePaths.isEmpty) || !model.changes.selectedChangePlanDraftMatchesSaved || !model.changes.selectedChangePlanIsApproved || model.changes.localChangePreview?.fitsAllBudgets != true)
                     if model.selectedSessionIsRunning { Button("Cancel") { model.cancelSession(session.id) } }
                     if model.changes.isLoadingLocalChangePreview { ProgressView().controlSize(.small) }
                     Spacer()
@@ -447,6 +490,8 @@ extension MainWindowView {
                         .font(.caption)
                 }
                 CollapsedDiffsNotice(model: model, sessionID: session.id, collapsed: collapsed.count, total: shownDiff?.files.count ?? 0)
+                let offersUpdate = PullRequestPresentation.offersUpdate(session, verifiedCurrentDiff: model.changes.verifiedCurrentDiff)
+                if offersUpdate { pullRequestUpdateOffer(session) }
                 HStack {
                     Button("Accept this verified diff") { model.changes.acceptChanges() }
                         .disabled(isInUse || !model.changes.verifiedCurrentDiff || shownDiff?.files.isEmpty != false || model.changes.awaitingPartiallyShownFilesConfirmation(for: session.id))
@@ -455,6 +500,10 @@ extension MainWindowView {
                         .frame(maxWidth: 240)
                     Button("Apply to branch as an uncommitted worktree") { model.changes.applyChangesToBranch() }
                         .disabled(isInUse || !model.changes.verifiedCurrentDiff || shownDiff?.files.isEmpty != false || model.changes.awaitingPartiallyShownFilesConfirmation(for: session.id) || model.changes[session.id].branchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                if session.pullRequestURL != nil {
+                    Text("Applying to a new branch instead starts over and leads to another pull request; the open one stays as it is.")
+                        .font(.caption2).foregroundStyle(.secondary)
                 }
                 Text("Applying checks the source base commit for conflicts and creates an uncommitted isolated worktree. AgentBridge commits, pushes or opens a pull request only when you confirm it below, and never merges.")
                     .font(.caption2).foregroundStyle(.secondary)
@@ -476,9 +525,27 @@ extension MainWindowView {
                 .environment(\.locale, model.appLanguage.locale)
                 .interactiveDismissDisabled(model.changes.isOpeningPullRequest)
         }
+        .sheet(isPresented: Bindable(model.changes.update).isShowingSheet) {
+            PullRequestUpdateSheet(model: model)
+                .environment(\.locale, model.appLanguage.locale)
+                .interactiveDismissDisabled(model.changes.update.state?.isRunning == true)
+        }
         .sheet(isPresented: Bindable(model.changes.checks).isShowingLog) {
             PullRequestCheckLogSheet(model: model)
                 .environment(\.locale, model.appLanguage.locale)
+        }
+    }
+
+    /// The next step once a pull request is open and the changes have moved on.
+    private func pullRequestUpdateOffer(_ session: SessionRecord) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button("Update Pull Request…") { model.changes.update.show() }
+                .buttonStyle(.borderedProminent)
+                .disabled(!model.changes.update.canShow(for: session))
+            Text(session.hasUnfinishedPullRequestUpdate
+                ? model.localized("The last update of the pull request was not finished. Open it to continue. The current changes must be verified.")
+                : model.localized("Adds the newly verified changes to the open pull request as one commit. Shows everything first; nothing leaves this Mac until you confirm."))
+                .font(.caption2).foregroundStyle(.secondary)
         }
     }
 
@@ -504,7 +571,7 @@ extension MainWindowView {
                 }
                 HStack {
                     Button("Commit, Push and Open PR…") { model.changes.showPullRequestSheet() }
-                        .disabled(model.changes.isOpeningPullRequest(forSessionOtherThan: session.id) || model.hasActiveAutonomousWorkflow)
+                        .disabled(model.changes.isOpeningPullRequest(forSessionOtherThan: session.id) || model.hasActiveAutonomousWorkflow || session.hasUnfinishedPullRequestUpdate)
                     Text("Shows everything first; nothing leaves this Mac until you confirm.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }

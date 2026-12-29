@@ -216,9 +216,10 @@ extension AgentBridgeCLI {
         if let warning = outcome.warning { throw AgentBridgeError.persistence(warning) }
     }
 
-    static func runCommand(_ arguments: [String], service: BridgeService) async throws {
+    static func runCommand(_ allArguments: [String], service: BridgeService) async throws {
+        let (arguments, imagePaths) = try separatingImageOptions(allArguments)
         guard let first = arguments.first, let sessionID = UUID(uuidString: first) else {
-            throw AgentBridgeError.invalidInput("Usage: agentbridge run SESSION-ID [--api-budget USD --confirm-api-spend --api-key-env ANTHROPIC_API_KEY]; the prompt is read from standard input.")
+            throw AgentBridgeError.invalidInput("Usage: agentbridge run SESSION-ID [--image PATH ...] [--api-budget USD --confirm-api-spend --api-key-env ANTHROPIC_API_KEY]; the prompt is read from standard input.")
         }
         var budget: Double?
         var confirmed = false
@@ -256,6 +257,7 @@ extension AgentBridgeCLI {
         } else {
             apiRequest = nil
         }
+        let images = try readImages(at: imagePaths)
         let prompt = try readPromptFromStandardInput(maximumBytes: 256_000)
         let cancellation = CancellationFlag()
         signal(SIGINT, SIG_IGN)
@@ -263,7 +265,7 @@ extension AgentBridgeCLI {
         interrupt.setEventHandler { cancellation.cancel() }
         interrupt.resume()
         defer { interrupt.cancel() }
-        let output = try await service.runReadOnly(sessionID: sessionID, prompt: prompt, apiRequest: apiRequest, cancellation: cancellation) { progress in
+        let output = try await service.runReadOnly(sessionID: sessionID, prompt: prompt, images: images, apiRequest: apiRequest, cancellation: cancellation) { progress in
             FileHandle.standardError.write(Data("• \(progress)\n".utf8))
         }
         FileHandle.standardOutput.write(Data((output.text + "\n").utf8))

@@ -73,7 +73,7 @@ struct ExtensionScopeSheet: View {
                 .disabled((model.accountProfiles[provider] ?? []).isEmpty)
             }
             if let profile, !profile.allowsSharedMemory {
-                Label("This account has not allowed shared memory. Cross-provider task and diff transfer will be blocked by its consent setting.", systemImage: "hand.raised")
+                Label("Shared memory is turned off for this account, so cross-provider task and diff transfer is blocked.", systemImage: "hand.raised")
                     .font(.caption2)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)

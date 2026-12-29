@@ -72,13 +72,19 @@ extension BridgeService {
         return ContextCompressionPreview(compressedContext: compression, stalenessToken: token)
     }
 
+    /// What a project run would send, with the files the request names with `@`.
     public func previewProjectContext(
         sessionID: UUID,
         currentPrompt: String,
         settings: LocalModelSettings? = nil
-    ) throws -> ContextCompressionPreview {
+    ) async throws -> ContextCompressionPreview {
         let session = try loadSession(sessionID)
         let profile = try requireBoundProfile(for: session, allowUnselected: true)
+        let currentPrompt = if let settings, session.provider == .local {
+            try await promptIncludingFileReferences(currentPrompt, session: session, settings: settings)
+        } else {
+            try await promptNamingFileReferences(currentPrompt, session: session)
+        }
         let compression = try projectContextCompression(
             currentPrompt: currentPrompt,
             session: session,

@@ -68,6 +68,40 @@ enum PullRequestPresentation {
         return preview.appliedCommit != nil || preview.worktreeMatchesVerifiedDiff
     }
 
+    // MARK: Updating an open pull request
+
+    /// Whether a recorded pull request can get the changes as they are verified now:
+    /// they are not the ones its last commit holds, or that commit is not pushed yet.
+    static func offersUpdate(_ session: SessionRecord, verifiedCurrentDiff: Bool) -> Bool {
+        guard session.pullRequestURL != nil else { return false }
+        if session.hasUnfinishedPullRequestUpdate { return true }
+        guard verifiedCurrentDiff, let verified = session.verificationDiffDigest else { return false }
+        if let applied = session.appliedDiffDigest { return applied != verified }
+        // An older record does not say what was committed, only when it was pushed.
+        guard let verifiedAt = session.verificationCompletedAt, let pushedAt = session.pushedAt else { return true }
+        return verifiedAt > pushedAt
+    }
+
+    static func canStartUpdate(preview: PullRequestUpdatePreview?, commitMessage: String, isBusy: Bool) -> Bool {
+        guard let preview, !isBusy else { return false }
+        return preview.existingCommit != nil || !commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    static func updateButtonTitle(preview: PullRequestUpdatePreview?, failedStep: PullRequestStep?) -> String {
+        if failedStep != nil { return "Retry" }
+        return preview?.existingCommit == nil ? "Commit and Push" : "Push"
+    }
+
+    /// Only the commit and the push; the pull request is open already.
+    static func updateStepStates(
+        preview: PullRequestUpdatePreview, running: PullRequestStep?, failed: PullRequestStep?, isDone: Bool
+    ) -> [(step: PullRequestStep, state: StepState)] {
+        let completed: [PullRequestStep] = isDone ? [.commit, .push] : preview.existingCommit != nil ? [.commit] : []
+        return stepStates(completed: completed, running: running, failed: failed).filter { $0.step != .pullRequest }
+    }
+
+    static func title(of status: ChangeFileStatus) -> String { "value.file.\(status.rawValue)" }
+
     /// The step a failed run stopped at, from the error the service threw.
     static func failedStep(of error: Error) -> PullRequestStep? {
         if case .pullRequestStepFailed(let step, _)? = error as? AgentBridgeError { return step }

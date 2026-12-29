@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Update Pull Request…** in **Changes** puts newly verified changes on the branch of the pull request the session already opened, as one new commit on top of the last one, and pushes it without force. It shows the pull request, the branch and remote, the files changed since the last push and an editable commit message first, and commits nothing until you confirm. It is refused, with the reason and with nothing changed, when the pull request is merged, closed or for another branch, when the remote branch has commits AgentBridge did not make, when the apply worktree was edited or moved, or when there is nothing new. If the push fails, retrying continues with the push without a second commit, also after a restart. Applying to a new branch is still available.
+- `agentbridge changes pr SESSION-ID --update [--message-file PATH] [--confirm-partial DIFF-DIGEST] [--confirm]` does the same; without `--confirm` it only prints what it would do.
+- Images in project work: paste, drop or choose up to four in the project conversation, in **What should change?** and in **Run request**, with the same types and limits as in Chats. Images of a drafted plan are offered to its change run, where you can see and remove them; the panel says next to the approval that they go along. Images are not written to shared memory, handoffs, audit events or the workspace. Unsent images are in memory only: a failed run keeps them, a restart does not.
+- Type `@` in the same three fields to name a project file. Codex and Claude are told which files you named and read them themselves. A Local conversation gets their contents, and a Local change run adds them to the selected files; both refuse when they do not fit.
+- `--image PATH` (repeatable) for `run`, `changes draft` and `changes run`; `@path` works in their prompts too.
+- **Continue automatically at …** beside the usage-limit notice sends the request that failed once more, about a minute after the limit resets. It is off until you click it, and one click is one attempt: if the limit is hit again, the notice returns and needs a new click. It covers project conversation messages, plan drafts and chat turns of a subscription account, with the same text, images, account and model. It is cancelled, with the reason, when the session or chat is busy, was removed or has changed since, when its provider, account or model is no longer the same, or when API mode is on or a terminal is open. Text you typed meanwhile is kept. Requests of the same account are sent one after another. It works only while the window stays open and is not kept across a restart. Change runs are not offered, because a run uses its approval up when it starts.
+- **Import GitHub Issue…** beside **What should change?** reads one issue with `gh` when you enter its number or address, shows its title, author, state, labels and text to edit, and adds it after your text only when you choose **Add to Change Request**. Comments are optional. An issue of another repository is marked, pull request numbers are refused, secrets of known forms are redacted, and `@name` in an issue never names a project file. The pull request sheet then offers a **Refs #N** line; it never uses a word that closes the issue.
+- `agentbridge changes issue SESSION-ID NUMBER|URL [--comments]` prints the same quoted block for `changes draft`.
+- **Check for Updates…** in the AgentBridge menu, and `agentbridge version --check-updates`, ask GitHub once for the latest release and show whether this version is older, with the release notes and page. Nothing checks by itself, no user data is sent, and nothing is downloaded or installed.
+
+### Changed
+
+- **Quick continue in another provider** no longer asks you to allow shared memory first. It is on for every account unless you turned it off; if you did, the button reads **Turn on shared memory and continue** and does both in one click. If the handoff cannot be saved, the account keeps the setting it had. The per-account switch and `profiles memory` are unchanged.
+
 ## 0.24.2 — 2026-12-29
 
 ### Changed

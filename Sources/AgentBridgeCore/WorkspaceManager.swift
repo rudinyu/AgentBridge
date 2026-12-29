@@ -422,6 +422,45 @@ public final class WorkspaceManager: @unchecked Sendable {
         }
     }
 
+    /// The regular files a request can name with `@`: the pinned commit's files,
+    /// and in an isolated-changes session also new files that Git does not ignore,
+    /// without the deleted ones. Links and submodules are left out, as are names
+    /// that are not UTF-8.
+    public func referenceableFilePaths(for session: SessionRecord) async throws -> [String] {
+        try await validateWorkspace(for: session, accessMode: session.policy.accessMode)
+        let workspace = URL(fileURLWithPath: session.workspacePath, isDirectory: true).standardizedFileURL
+        let treeArguments = ["ls-tree", "-r", "-z", "--full-tree", session.snapshotCommit]
+        guard session.policy.accessMode == .isolatedChanges else {
+            let tree = try await runGit(
+                arguments: ["-C", workspace.path] + treeArguments, workingDirectory: nil, outputLimit: Self.maximumIndexListingBytes
+            )
+            return try regularFilePaths(inTree: tree).sorted()
+        }
+        return try await withReviewRepository(session, workTree: workspace) { review in
+            let tree = try await reviewGit(review, treeArguments, outputLimit: Self.maximumIndexListingBytes)
+            let deleted = try await reviewGit(review, ["ls-files", "--deleted", "-z", "--"], outputLimit: Self.maximumIndexListingBytes)
+            let untracked = try await reviewGit(review, ["ls-files", "--others", "--exclude-standard", "-z", "--"], outputLimit: Self.maximumIndexListingBytes)
+            guard !deleted.outputWasTruncated, !untracked.outputWasTruncated else {
+                throw AgentBridgeError.git("The Git file index exceeds the size limit.")
+            }
+            let new = Self.displayablePaths(untracked.standardOutput).filter { LocalPatchWorkspace.isRegularFile(path: $0, root: workspace) }
+            return Set(try regularFilePaths(inTree: tree)).subtracting(Self.displayablePaths(deleted.standardOutput)).union(new).sorted()
+        }
+    }
+
+    private func regularFilePaths(inTree tree: ProcessResult) throws -> [String] {
+        guard !tree.outputWasTruncated else { throw AgentBridgeError.git("The Git file index exceeds the size limit.") }
+        // Each entry is "<mode> <type> <object>\t<path>"; regular files have mode 100xxx.
+        return tree.standardOutput.split(separator: 0).compactMap { entry in
+            guard entry.starts(with: Data("100".utf8)), let tab = entry.firstIndex(of: 0x09) else { return nil }
+            return String(data: Data(entry[entry.index(after: tab)...]), encoding: .utf8)
+        }
+    }
+
+    private static func displayablePaths(_ data: Data) -> [String] {
+        data.split(separator: 0).compactMap { String(data: Data($0), encoding: .utf8) }
+    }
+
     private func changeDiff(_ review: ReviewRepository, baseCommit: String) async throws -> WorkspaceChangeDiff {
         let trackedResult = try await reviewGit(review, [
             "diff", "--name-status", "-z", "--no-renames", baseCommit, "--"
@@ -693,6 +732,142 @@ public final class WorkspaceManager: @unchecked Sendable {
         let worktree = try validatedApplyWorktree(for: session)
         return try await withReviewRepository(session, workTree: worktree) { review in
             try await changeDiff(review, baseCommit: session.snapshotCommit)
+        }
+    }
+
+    // MARK: Updating the apply worktree
+
+    /// A file in a commit or index: its Git mode and object, which are equal
+    /// exactly when type, permission and content are.
+    struct TreeEntry: Equatable {
+        let mode: String
+        let object: String
+    }
+
+    /// The Git tree of the session's base commit plus exactly `diff`. It is computed
+    /// in the private base repository, so nothing is written to the source repository.
+    func verifiedTree(for session: SessionRecord, diff: WorkspaceChangeDiff) async throws -> (tree: String, entries: [String: TreeEntry]) {
+        let workspace = URL(fileURLWithPath: session.workspacePath, isDirectory: true).standardizedFileURL
+        return try await withReviewRepository(session, workTree: workspace) { review in
+            try await buildTree(diff, arguments: review.arguments, index: review.index)
+        }
+    }
+
+    /// The same tree, written to the source repository through the apply worktree.
+    func writeVerifiedTree(for session: SessionRecord, diff: WorkspaceChangeDiff, in worktree: URL) async throws -> String {
+        try await withTemporaryIndex { index in
+            _ = try await runGit(arguments: ["-C", worktree.path, "read-tree", session.snapshotCommit], workingDirectory: nil, indexFile: index)
+            return try await buildTree(diff, arguments: ["-C", worktree.path], index: index).tree
+        }
+    }
+
+    /// Applies `diff` to `index`, which holds the base commit. No working file is read or written.
+    private func buildTree(_ diff: WorkspaceChangeDiff, arguments: [String], index: URL) async throws -> (tree: String, entries: [String: TreeEntry]) {
+        if !diff.patch.isEmpty {
+            _ = try await runGit(
+                arguments: arguments + ["apply", "--cached", "--binary", "--whitespace=nowarn", "--no-ignore-whitespace"],
+                workingDirectory: nil,
+                standardInput: diff.patch,
+                indexFile: index
+            )
+        }
+        let tree = String(decoding: try await runGit(arguments: arguments + ["write-tree"], workingDirectory: nil, indexFile: index).standardOutput, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (tree, try await indexEntries(arguments: arguments, index: index))
+    }
+
+    private func indexEntries(arguments: [String], index: URL) async throws -> [String: TreeEntry] {
+        let listing = try await runGit(
+            arguments: arguments + ["ls-files", "--stage", "-z"], workingDirectory: nil,
+            outputLimit: Self.maximumIndexListingBytes, indexFile: index
+        )
+        return try Self.treeEntries(listing) { $0.count == 3 && $0[2] == "0" ? TreeEntry(mode: $0[0], object: $0[1]) : nil }
+    }
+
+    func treeEntries(of commit: String, in worktree: URL) async throws -> [String: TreeEntry] {
+        let listing = try await runGit(
+            arguments: ["-C", worktree.path, "ls-tree", "-r", "-z", commit], workingDirectory: nil,
+            outputLimit: Self.maximumIndexListingBytes
+        )
+        return try Self.treeEntries(listing) { $0.count == 3 ? TreeEntry(mode: $0[0], object: $0[2]) : nil }
+    }
+
+    private static func treeEntries(_ listing: ProcessResult, _ entry: ([String]) -> TreeEntry?) throws -> [String: TreeEntry] {
+        guard !listing.outputWasTruncated else { throw AgentBridgeError.git("The Git file index exceeds the size limit.") }
+        var entries: [String: TreeEntry] = [:]
+        for record in listing.standardOutput.split(separator: 0) {
+            guard let tab = record.firstIndex(of: 0x09),
+                  let path = String(data: Data(record[record.index(after: tab)...]), encoding: .utf8),
+                  let parsed = entry(String(decoding: record[..<tab], as: UTF8.self).split(separator: " ").map(String.init)) else {
+                throw AgentBridgeError.git("The Git file diff contains paths that cannot be displayed.")
+            }
+            entries[path] = parsed
+        }
+        return entries
+    }
+
+    private func withTemporaryIndex<T>(_ body: (URL) async throws -> T) async throws -> T {
+        let directory = store.rootURL.appendingPathComponent("tmp/git", isDirectory: true)
+        try AuditStore.createPrivateDirectory(directory, fileManager: fileManager)
+        let index = directory.appendingPathComponent("index-\(UUID().uuidString.lowercased())")
+        defer {
+            try? fileManager.removeItem(at: index)
+            try? fileManager.removeItem(at: index.appendingPathExtension("lock"))
+        }
+        return try await body(index)
+    }
+
+    /// Whether something in the worktree, such as an ignored file, is where a file
+    /// only `new` has would be written. Moving the worktree must not replace it.
+    func applyWorktreeHasFileInTheWay(_ worktree: URL, from old: [String: TreeEntry], to new: [String: TreeEntry]) -> Bool {
+        new.keys.contains { path in
+            guard old[path] == nil else { return false }
+            var metadata = stat()
+            guard lstat(worktree.appendingPathComponent(path).path, &metadata) == 0 else { return false }
+            // A folder whose tracked files all go away can become a file; Git refuses if it holds more.
+            return (metadata.st_mode & S_IFMT) != S_IFDIR || !old.keys.contains { $0.hasPrefix(path + "/") }
+        }
+    }
+
+    /// Changes the worktree's files and index from one commit or tree to another.
+    /// Git stops if a file it would write has other changes. The branch is not moved.
+    func moveApplyWorktree(_ worktree: URL, from old: String, to new: String) async throws {
+        _ = try await runGit(arguments: ["-C", worktree.path, "update-index", "-q", "--refresh"], workingDirectory: nil, allowedExitCodes: [0, 1])
+        _ = try await runGit(arguments: ["-C", worktree.path, "read-tree", "-m", "-u", old, new], workingDirectory: nil, timeout: 300)
+        let index = String(decoding: try await runGit(arguments: ["-C", worktree.path, "write-tree"], workingDirectory: nil).standardOutput, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard try await gitText(["-C", worktree.path, "rev-parse", "--verify", "\(new)^{tree}"]) == index else {
+            throw AgentBridgeError.git("The apply worktree does not hold the new commit's files.")
+        }
+    }
+
+    /// Puts the worktree back to `commit` after a move to `abandoned` stopped, at
+    /// whatever file it did. Files only `abandoned` has are removed, files neither has are kept.
+    func restoreApplyWorktree(_ worktree: URL, to commit: String, abandoning abandoned: String) async throws {
+        _ = try await runGit(arguments: ["-C", worktree.path, "read-tree", "--reset", abandoned], workingDirectory: nil)
+        _ = try await runGit(arguments: ["-C", worktree.path, "read-tree", "--reset", "-u", commit], workingDirectory: nil, timeout: 300)
+    }
+
+    /// Whether every file in the worktree is as `old` or as `new` has it, which is how
+    /// a move between them leaves it when AgentBridge stops in the middle. Any other
+    /// content, such as an edit or a half-written file, is not AgentBridge's to replace.
+    func applyWorktreeIsBetween(_ worktree: URL, _ old: String, _ new: String) async throws -> Bool {
+        let oldEntries = try await treeEntries(of: old, in: worktree), newEntries = try await treeEntries(of: new, in: worktree)
+        let changed = Set(oldEntries.keys).union(newEntries.keys).filter { oldEntries[$0] != newEntries[$0] }
+        let arguments = ["-C", worktree.path]
+        return try await withTemporaryIndex { index in
+            _ = try await runGit(arguments: arguments + ["read-tree", old], workingDirectory: nil, indexFile: index)
+            let read = try await runGit(
+                arguments: arguments + ["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], workingDirectory: nil,
+                standardInput: Data(changed.sorted().map { $0 + "\0" }.joined().utf8), allowedExitCodes: [0, 128], indexFile: index
+            )
+            guard read.exitCode == 0 else { return false }
+            let found = try await indexEntries(arguments: arguments, index: index)
+            guard changed.allSatisfy({ found[$0] == oldEntries[$0] || found[$0] == newEntries[$0] }) else { return false }
+            _ = try await runGit(arguments: arguments + ["update-index", "-q", "--refresh"], workingDirectory: nil, allowedExitCodes: [0, 1], indexFile: index)
+            let edited = try await runGit(arguments: arguments + ["diff-files", "--name-only", "-z"], workingDirectory: nil, indexFile: index)
+            let extra = try await runGit(arguments: arguments + ["ls-files", "--others", "--exclude-standard", "-z"], workingDirectory: nil, indexFile: index)
+            return edited.standardOutput.isEmpty && extra.standardOutput.isEmpty
         }
     }
 

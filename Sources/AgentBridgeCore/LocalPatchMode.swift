@@ -322,6 +322,12 @@ enum LocalPatchWorkspace {
         }
     }
 
+    /// Whether `path` is a regular file reached without following a symbolic link.
+    static func isRegularFile(path: String, root: URL) -> Bool {
+        guard isNormalizedRelativePath(path), let metadata = try? metadata(path: path, root: root) else { return false }
+        return (metadata.st_mode & S_IFMT) == S_IFREG
+    }
+
     static func readText(path: String, root: URL) throws -> (String, FileState) {
         guard isNormalizedRelativePath(path),
               let state = try read(path: path, root: root, maximumBytes: maximumFileBytes),

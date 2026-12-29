@@ -199,6 +199,9 @@ extension BridgeService {
             session.pushedRemote = nil
             session.pushedAt = nil
             session.pullRequestURL = nil
+            session.appliedDiffDigest = nil
+            session.pushedCommit = nil
+            session.pendingUpdateCommit = nil
             session.updatedAt = Date()
             try store.saveSession(session)
             try store.appendEvent(AuditEvent(
@@ -239,7 +242,7 @@ extension BridgeService {
     /// The App passes the digest of the diff on screen. Another process can change
     /// and verify the workspace again before the action starts, and that result was
     /// not reviewed.
-    private func requireReviewedDiff(_ diff: WorkspaceChangeDiff, reviewedDigest: String?) throws {
+    func requireReviewedDiff(_ diff: WorkspaceChangeDiff, reviewedDigest: String?) throws {
         guard reviewedDigest == nil || reviewedDigest == diff.digest else {
             throw AgentBridgeError.invalidInput("The changes are no longer the ones that were shown. Review the current diff and try again.")
         }
@@ -248,7 +251,7 @@ extension BridgeService {
     /// Long and non-UTF-8 files stay in the patch but cannot be read in the review,
     /// so taking them needs a confirmation bound to this exact diff. Apply checks it
     /// too, because apply does not require an earlier accept.
-    private func requirePartiallyShownFilesConfirmed(_ diff: WorkspaceChangeDiff, confirmedDigest: String?, sessionID: UUID) throws {
+    func requirePartiallyShownFilesConfirmed(_ diff: WorkspaceChangeDiff, confirmedDigest: String?, sessionID: UUID) throws {
         let files = diff.partiallyShownFiles
         guard !files.isEmpty else { return }
         guard confirmedDigest == diff.digest else {
@@ -279,7 +282,7 @@ extension BridgeService {
         }
     }
 
-    private func requireSuccessfulChangeVerification(_ session: SessionRecord, diff: WorkspaceChangeDiff) throws {
+    func requireSuccessfulChangeVerification(_ session: SessionRecord, diff: WorkspaceChangeDiff) throws {
         try requireSuccessfulChangeVerification(session)
         guard session.verificationDiffDigest == diff.digest else {
             throw AgentBridgeError.verificationRequired

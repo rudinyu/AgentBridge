@@ -300,7 +300,7 @@
 "已儲存的工作區資料根目錄路徑無效；請使用 App 或 `agentbridge workspace set /absolute/path/to/root` 重新選擇。" = "The saved workspace data root path is invalid. Choose another folder in the app or run `agentbridge workspace set /absolute/path/to/root`.";
 "已允許此帳戶載入與保存專案共用記憶。" = "This account can now load and save shared project memory.";
 "已切換官方 CLI 帳戶。" = "The official CLI account was switched.";
-"已切換工作階段；同一提交版本的共用記憶可由已同意的帳戶載入。" = "Session switched. Accounts that consented can load shared memory for the same commit.";
+"已切換工作階段；同一提交版本的共用記憶可由已開啟共用記憶的帳戶載入。" = "Session switched. Accounts with shared memory on can load it for the same commit.";
 "已切換至 Codex，並儲存為官方 CLI 訂閱登入模式。" = "Switched to Codex and saved official CLI subscription mode.";
 "已切換至同一專案的 " = "Switched to the same-project ";
 "已匯出 " = "Exported a patch for ";
@@ -503,7 +503,7 @@
 "此工作階段具有訂閱模式 CLI 工作階段識別碼，不能手動結算 Claude API 費用。" = "This session has a subscription-mode CLI session ID, so Claude API charges cannot be settled manually.";
 "此帳戶不會載入或保存專案共用記憶。" = "This account will not load or save shared project memory.";
 "此帳戶月帳本已建立；為保留既有支出，月上限不能再變更。" = "This account's monthly ledger already exists. Its limit cannot be changed because that could affect recorded spending.";
-"此帳戶未同意把記憶傳給助理。開啟左側「允許此帳戶載入與保存」後才會共用。" = "This account has not consented to sharing memory with assistants. Enable “Allow this account to load and save shared project memory” on the left to share it.";
+"此帳戶未同意把記憶傳給助理。開啟左側「允許此帳戶載入與保存」後才會共用。" = "Shared memory is turned off for this account. Turn on “Allow this account to load and save shared project memory” on the left to use it again.";
 "此帳戶近 24 小時 API 啟動：%@ 次 · 目前工作階段：%@ 次" = "This account's API runs in the last 24 hours: %@ · current session: %@ runs";
 "此模型標籤表示雲端、託管或遠端模型；本機模式拒絕使用它。" = "This model tag indicates a cloud, hosted or remote model; local mode refuses to use it.";
 "此討論已使用太多不同帳戶，請另開討論。" = "This discussion has used too many different accounts; start a new discussion.";

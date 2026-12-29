@@ -1,7 +1,6 @@
 import AppKit
 import AgentBridgeCore
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct DiscussionChatView: View {
     @Bindable var model: AppModel
@@ -64,6 +63,7 @@ struct DiscussionChatView: View {
                     if let notice = model.usageLimits.notice(for: discussion) {
                         UsageLimitBanner(model: model, target: .chat(discussion.id), notice: notice)
                     }
+                    UsageLimitContinuationNote(model: model, target: .chat(discussion.id))
                     composer(discussion)
                 }
             } else {
@@ -235,59 +235,18 @@ struct DiscussionChatView: View {
         model.chats.addDraftImages(images, to: discussionID)
     }
 
-    private func chooseImages() {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        panel.allowedContentTypes = ImageAttachmentEncoder.readableTypes
-        guard panel.runModal() == .OK else { return }
-        let images = panel.urls.compactMap(ImageAttachmentEncoder.attachment(fromFile:))
-        if images.count < panel.urls.count {
-            model.errorMessage = model.localized("Some images could not be read or made small enough to attach.")
-        }
-        addImages(images)
-    }
-
     private func composer(_ discussion: DiscussionRecord) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 6) {
                 if !pendingImages.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(pendingImages) { image in
-                                ZStack(alignment: .topTrailing) {
-                                    Image(nsImage: image.thumbnail)
-                                        .resizable()
-                                        .scaledToFill()
-                                        .frame(width: 64, height: 64)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
-                                    Button {
-                                        model.chats.updateDraft(for: discussionID) { draft in
-                                            draft.images.removeAll { $0.id == image.id }
-                                        }
-                                    } label: {
-                                        Image(systemName: "xmark.circle.fill")
-                                            .symbolRenderingMode(.palette)
-                                            .foregroundStyle(.white, .black.opacity(0.6))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .padding(3)
-                                    .help("Remove image")
-                                    .disabled(composerIsLocked)
-                                }
-                            }
+                    PendingImageStrip(images: pendingImages, isLocked: composerIsLocked) { image in
+                        model.chats.updateDraft(for: discussionID) { draft in
+                            draft.images.removeAll { $0.id == image.id }
                         }
-                        .padding([.top, .horizontal], 6)
                     }
                 }
                 HStack(alignment: .bottom, spacing: 6) {
-                    Button(action: chooseImages) {
-                        Image(systemName: "paperclip")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Attach images (you can also paste or drag them in)")
-                    .disabled(composerIsLocked || pendingImages.count >= ChatImagePayload.maximumImagesPerTurn)
+                    AttachImagesButton(model: model, attachedCount: pendingImages.count, isLocked: composerIsLocked, onImages: addImages)
                     .padding(.bottom, 8)
                     .padding(.leading, 6)
                     ComposerTextView(

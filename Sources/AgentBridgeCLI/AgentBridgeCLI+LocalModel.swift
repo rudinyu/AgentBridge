@@ -242,7 +242,7 @@ extension AgentBridgeCLI {
         case "discussion":
             preview = try service.previewDiscussionContext(id: id, currentPrompt: prompt, settings: settings)
         case "project":
-            preview = try service.previewProjectContext(sessionID: id, currentPrompt: prompt, settings: settings)
+            preview = try await service.previewProjectContext(sessionID: id, currentPrompt: prompt, settings: settings)
         default:
             throw AgentBridgeError.invalidInput("The preview target must be discussion or project.")
         }

@@ -176,6 +176,76 @@ public struct PullRequestStepResult: Equatable, Sendable {
     }
 }
 
+/// A file an update of the pull request changes, compared with what was last pushed.
+public struct PullRequestUpdateFile: Equatable, Sendable {
+    public let path: String
+    /// Added, modified, deleted, or a change of type such as file to symbolic link.
+    public let status: ChangeFileStatus
+
+    public init(path: String, status: ChangeFileStatus) {
+        self.path = path
+        self.status = status
+    }
+}
+
+/// Everything the user confirms before the newly verified changes go to the open
+/// pull request as one more commit. Building it checks the pull request, the remote
+/// branch and the apply worktree, changes nothing and calls no model.
+public struct PullRequestUpdatePreview: Equatable, Sendable {
+    public let sessionID: UUID
+    public let pullRequestURL: String
+    public let branchName: String
+    public let worktreePath: String
+    public let remote: GitRemote
+    /// The commit the remote branch is at.
+    public let pushedCommit: String
+    public let changedFiles: [PullRequestUpdateFile]
+    public let commitMessage: String
+    /// The commit an earlier attempt already made for these changes. Only its push
+    /// is left, so the commit message is no longer used.
+    public let existingCommit: String?
+    /// The verified diff this is about. Confirming passes it back.
+    public let verifiedDiffDigest: String
+
+    public init(
+        sessionID: UUID,
+        pullRequestURL: String,
+        branchName: String,
+        worktreePath: String,
+        remote: GitRemote,
+        pushedCommit: String,
+        changedFiles: [PullRequestUpdateFile],
+        commitMessage: String,
+        existingCommit: String?,
+        verifiedDiffDigest: String
+    ) {
+        self.sessionID = sessionID
+        self.pullRequestURL = pullRequestURL
+        self.branchName = branchName
+        self.worktreePath = worktreePath
+        self.remote = remote
+        self.pushedCommit = pushedCommit
+        self.changedFiles = changedFiles
+        self.commitMessage = commitMessage
+        self.existingCommit = existingCommit
+        self.verifiedDiffDigest = verifiedDiffDigest
+    }
+}
+
+/// What the user confirmed for an update of the pull request.
+public struct PullRequestUpdateRequest: Equatable, Sendable {
+    public var commitMessage: String
+    /// The digest of the previewed diff; a different one is refused.
+    public var reviewedDiffDigest: String
+    public var partiallyShownFilesConfirmedDigest: String?
+
+    public init(commitMessage: String, reviewedDiffDigest: String, partiallyShownFilesConfirmedDigest: String? = nil) {
+        self.commitMessage = commitMessage
+        self.reviewedDiffDigest = reviewedDiffDigest
+        self.partiallyShownFilesConfirmedDigest = partiallyShownFilesConfirmedDigest
+    }
+}
+
 public struct PullRequestOutcome: Equatable, Sendable {
     public let steps: [PullRequestStepResult]
     public let commit: String

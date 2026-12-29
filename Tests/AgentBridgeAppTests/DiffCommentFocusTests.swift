@@ -78,8 +78,8 @@ final class DiffCommentFocusTests: XCTestCase {
 
     private func diffs(_ fixture: Fixture) -> [DiffContainerView] { views(DiffContainerView.self, in: fixture.host) }
 
-    private func requestField(_ fixture: Fixture) throws -> NSTextField {
-        try XCTUnwrap(views(NSTextField.self, in: fixture.host).first { $0.stringValue == request })
+    private func requestField(_ fixture: Fixture) throws -> NSTextView {
+        try XCTUnwrap(views(AttachmentAwareTextView.self, in: fixture.host).first { $0.string == request })
     }
 
     private func assertEditorIsReady(_ fixture: Fixture, line: UInt = #line) throws {

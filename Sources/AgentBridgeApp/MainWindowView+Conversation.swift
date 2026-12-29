@@ -40,6 +40,7 @@ extension MainWindowView {
         if let notice = model.usageLimits.notice(for: session) {
             UsageLimitBanner(model: model, target: .session(session.id), notice: notice) { quickContinue.show() }
         }
+        UsageLimitContinuationNote(model: model, target: .session(session.id))
     }
 
     func conversationHeader(_ session: SessionRecord) -> some View {
@@ -130,7 +131,7 @@ extension MainWindowView {
                         .font(.caption2).foregroundStyle(.tertiary)
                 }
                 if let profile = model.boundProfile(for: session), !profile.allowsSharedMemory {
-                    Label("This account has not consented to sharing memory with assistants. Enable “Allow this account to load and save shared project memory” on the left to share it.", systemImage: "lock.fill")
+                    Label("Shared memory is turned off for this account. Turn on “Allow this account to load and save shared project memory” on the left to use it again.", systemImage: "lock.fill")
                         .font(.caption).foregroundStyle(.orange)
                 }
                 if model.localHelper.hasWaitingHandoffDraft(for: session.id) {
@@ -165,7 +166,7 @@ extension MainWindowView {
                 }
                 DisclosureGroup("Quick continue in another provider", isExpanded: $quickContinue.isExpanded) {
                     VStack(alignment: .leading, spacing: 7) {
-                        Text("Quick continuation does not call the source model or API, so it works when the source provider quota is exhausted. Select a target provider and account, and allow shared project memory for that account. Optional handoff details can be skipped; AgentBridge will create a conservative prompt locally without asking either model. Managed AgentBridge App and CLI chats load the saved entry only with bound-account consent. Native Codex and Claude TUI require manual copy and paste, and their transcripts are not read.")
+                        Text("Quick continuation does not call the source model or API, so it works when the source provider quota is exhausted. Select a target provider and account. Optional handoff details can be skipped; AgentBridge will create a conservative prompt locally without asking either model. Managed AgentBridge App and CLI chats of that account load the saved entry. Native Codex and Claude TUI require manual copy and paste, and their transcripts are not read.")
                             .font(.caption2).foregroundStyle(.secondary)
                         HStack(spacing: 8) {
                             Picker("Target provider", selection: Binding(
@@ -186,17 +187,9 @@ extension MainWindowView {
                                 }
                             }
                         }
-                        if let profile = model.selectedProviderHandoffTargetProfile {
-                            Toggle("Allow this target account to load and save shared project memory", isOn: Binding(
-                                get: { profile.allowsSharedMemory },
-                                set: { model.setProviderHandoffTargetMemorySharing($0) }
-                            ))
-                            .font(.caption2)
-                            .disabled(model.isSavingProviderHandoff || model.isSwitchingTarget)
-                            if !profile.allowsSharedMemory {
-                                Label("Enable shared project memory for this target account to continue.", systemImage: "lock.fill")
-                                    .font(.caption2).foregroundStyle(.orange)
-                            }
+                        if model.quickContinueTurnsOnSharedMemory {
+                            Label("Shared memory is turned off for this account. Continuing turns it on.", systemImage: "info.circle")
+                                .font(.caption2).foregroundStyle(.secondary)
                         } else if model.selectedProviderHandoffTargetProfile == nil {
                             Label("No target account is available for this provider.", systemImage: "exclamationmark.triangle")
                                 .font(.caption2).foregroundStyle(.orange)
@@ -246,9 +239,8 @@ extension MainWindowView {
                         Text("Switching to another provider session does not copy uncommitted files from this source session’s workspace.")
                             .font(.caption2).foregroundStyle(.orange)
                         HStack {
-                            Button("Switch and continue") { model.quickContinueAndSwitch() }
+                            Button(model.localized(model.quickContinueTitle)) { model.quickContinueAndSwitch() }
                                 .disabled(model.selectedProviderHandoffTargetProfile == nil
-                                    || !model.selectedProviderHandoffTargetAllowsMemory
                                     || model.terminal.terminalRunning
                                     || model.terminal.terminalLaunch != nil
                                     || model.selectedSessionIsRunning
@@ -423,16 +415,18 @@ extension MainWindowView {
                     .font(.caption2).foregroundStyle(.orange)
             }
             HStack(alignment: .bottom, spacing: 10) {
-                TextEditor(text: Bindable(draft).runRequest)
-                    // A new field per session, so an unfinished input-method
-                    // composition cannot land in another session's message.
-                    .id(session.id)
-                    .font(.system(.body, design: .rounded))
-                    .frame(minHeight: 78, maxHeight: 118)
-                    .padding(5)
-                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(.quaternary))
-                    .disabled(isLoadingContextPreview || model.selectedSessionIsRunning)
+                ProjectRequestEditor(
+                    model: model,
+                    sessionID: session.id,
+                    field: .run,
+                    placeholder: model.localized("Message (type @ to name a project file)"),
+                    heights: 78...118,
+                    isLocked: isLoadingContextPreview || model.selectedSessionIsRunning,
+                    listsFilesAbove: true
+                )
+                // A new field per session, so an unfinished input-method
+                // composition cannot land in another session's message.
+                .id(session.id)
                 VStack(spacing: 7) {
                     Button {
                         loadProjectContextPreview(session, showEvenWhenSafe: true)
@@ -445,7 +439,7 @@ extension MainWindowView {
                         submitProjectPrompt(session)
                     }
                         .buttonStyle(.borderedProminent)
-                        .disabled(!model.canStartAnotherRun || model.isSwitchingTarget || isLoadingContextPreview || !draft.hasRunRequest || (model.settings.usageMode == .api && session.provider != .local && (!model.isClaudeAPIRunContext || model.usage.budgetSnapshot == nil)) || (model.isClaudeAPIRunContext && model.usage.usageControls.disableFutureAPI) || (session.provider == .local && model.localModelSettingsAreDirty))
+                        .disabled(!model.canStartAnotherRun || model.isSwitchingTarget || isLoadingContextPreview || model.projectPrompt(for: session.id) == nil || (model.settings.usageMode == .api && session.provider != .local && (!model.isClaudeAPIRunContext || model.usage.budgetSnapshot == nil)) || (model.isClaudeAPIRunContext && model.usage.usageControls.disableFutureAPI) || (session.provider == .local && model.localModelSettingsAreDirty))
                     if model.selectedSessionIsRunning { Button("Cancel") { model.cancelRun() } }
                 }
             }
@@ -505,7 +499,7 @@ extension MainWindowView {
     }
 
     func submitProjectPrompt(_ session: SessionRecord) {
-        guard model.changes.drafts.draft(for: session.id).hasRunRequest else { return }
+        guard let prompt = model.projectPrompt(for: session.id) else { return }
         guard session.provider != .local || !model.localModelSettingsAreDirty else {
             model.errorMessage = model.localized("Save local model settings before sending.")
             return
@@ -515,7 +509,7 @@ extension MainWindowView {
         Task { @MainActor in
             defer { isLoadingContextPreview = false }
             do {
-                let preview = try await model.previewProjectContext(sessionID: session.id, currentPrompt: currentPrompt)
+                let preview = try await model.previewProjectContext(sessionID: session.id, currentPrompt: prompt)
                 // The user may have switched sessions or edited the text meanwhile.
                 guard model.runRequestIsCurrent(currentPrompt, sessionID: session.id) else { return }
                 if preview.requiresReview {

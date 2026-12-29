@@ -139,6 +139,80 @@ final class SessionNotesAndHandoffDraftTests: XCTestCase {
         XCTAssertEqual(try fixture.service.projectMemoryHandoffs(sessionID: fixture.b.id).map(\.notes), ["B's own notes"])
     }
 
+    // MARK: Shared memory of the target account
+
+    private func setClaudeMemory(_ allowed: Bool, _ fixture: Fixture) throws {
+        for profile in try fixture.service.accountProfiles(provider: .claude) {
+            try fixture.service.setAccountSharedMemoryAllowed(id: profile.id, allowed: allowed)
+        }
+    }
+
+    private func claudeAllowsMemory(_ fixture: Fixture) throws -> Bool {
+        try fixture.service.selectedAccountProfile(provider: .claude).allowsSharedMemory
+    }
+
+    func testContinuingTurnsOnMemoryThatWasTurnedOffInTheSameClick() async throws {
+        let fixture = try await makeFixture()
+        let model = fixture.model
+        selectSession(fixture.a.id, in: model)
+        model.continuationTargetProvider = .claude
+        XCTAssertFalse(model.quickContinueTurnsOnSharedMemory)
+        XCTAssertEqual(model.quickContinueTitle, "Switch and continue")
+
+        try setClaudeMemory(false, fixture)
+        model.refresh()
+        XCTAssertTrue(model.quickContinueTurnsOnSharedMemory)
+        XCTAssertEqual(model.quickContinueTitle, "Turn on shared memory and continue")
+        XCTAssertFalse(try claudeAllowsMemory(fixture), "Showing the button changes nothing.")
+
+        model.errorMessage = nil
+        model.quickContinueAndSwitch()
+        XCTAssertNil(model.errorMessage)
+        XCTAssertTrue(try claudeAllowsMemory(fixture))
+        XCTAssertFalse(model.quickContinueTurnsOnSharedMemory)
+        XCTAssertNotNil(model.providerHandoffDocument)
+        try await waitUntil { !model.isSwitchingTarget && model.selectedSession?.provider == .claude }
+    }
+
+    func testAFailedSaveKeepsTheMemorySettingTheAccountHad() async throws {
+        let fixture = try await makeFixture()
+        let model = fixture.model
+        selectSession(fixture.a.id, in: model)
+        model.continuationTargetProvider = .claude
+        // A file where the handoff folder goes, so that nothing can be saved in it.
+        let handoffs = try XCTUnwrap(fixture.service.store.workspaceRootURL).appendingPathComponent("handoffs")
+        try? FileManager.default.removeItem(at: handoffs)
+        try Data().write(to: handoffs)
+        for allowed in [false, true] {
+            try setClaudeMemory(allowed, fixture)
+            model.refresh()
+            model.errorMessage = nil
+            model.quickContinueAndSwitch()
+            XCTAssertNotNil(model.errorMessage)
+            XCTAssertNil(model.providerHandoffDocument)
+            XCTAssertEqual(try claudeAllowsMemory(fixture), allowed)
+            XCTAssertEqual(model.quickContinueTurnsOnSharedMemory, !allowed)
+            XCTAssertEqual(model.selectedSessionID, fixture.a.id)
+        }
+    }
+
+    func testMemoryTurnedOffElsewhereIsNotTurnedOnByAButtonThatDidNotSaySo() async throws {
+        let fixture = try await makeFixture()
+        let model = fixture.model
+        selectSession(fixture.a.id, in: model)
+        model.continuationTargetProvider = .claude
+        XCTAssertEqual(model.quickContinueTitle, "Switch and continue")
+        try setClaudeMemory(false, fixture)
+
+        model.errorMessage = nil
+        model.quickContinueAndSwitch()
+        XCTAssertNotNil(model.errorMessage)
+        XCTAssertFalse(try claudeAllowsMemory(fixture))
+        XCTAssertEqual(model.selectedSessionID, fixture.a.id)
+        // The button now says what it does.
+        XCTAssertEqual(model.quickContinueTitle, "Turn on shared memory and continue")
+    }
+
     func testSwitchingProviderWithNotesNotLoadedLeavesTheNotesAlone() async throws {
         let fixture = try await makeFixture()
         let model = fixture.model

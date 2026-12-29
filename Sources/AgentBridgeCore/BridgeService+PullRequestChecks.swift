@@ -51,7 +51,7 @@ extension BridgeService {
             url: url,
             state: PullRequestState(rawValue: pullRequest.state.uppercased()) ?? .unknown,
             headCommit: head,
-            headIsPushedCommit: head == session.appliedCommit?.lowercased(),
+            headIsPushedCommit: head == session.lastPushedCommit?.lowercased(),
             checks: Array(checks.prefix(Self.maximumPullRequestChecks)),
             totalCheckCount: checks.count,
             summary: PullRequestChecksSummary(checks.map(\.bucket)),
@@ -98,7 +98,7 @@ extension BridgeService {
     // MARK: Reading
 
     /// Needs only the recorded URL, so it also works after the apply worktree is gone.
-    private func openedPullRequest(_ sessionID: UUID) throws -> (session: SessionRecord, url: String, repository: GitHubRepository) {
+    func openedPullRequest(_ sessionID: UUID) throws -> (session: SessionRecord, url: String, repository: GitHubRepository) {
         let session = try loadSession(sessionID)
         try requireIsolatedChangesSession(session)
         guard let url = session.pullRequestURL else {
@@ -122,7 +122,7 @@ extension BridgeService {
         throw result.exitCode == 0 ? Self.unrecognizedGitHubCLIOutput : Self.publishingFailure(of: gh, result)
     }
 
-    private static var unrecognizedGitHubCLIOutput: AgentBridgeError {
+    static var unrecognizedGitHubCLIOutput: AgentBridgeError {
         .invalidInput("The GitHub CLI returned information that could not be recognized.")
     }
 
@@ -168,7 +168,7 @@ extension BridgeService {
     }
 
     /// The groups of a match that covers all of `text`.
-    private static func captures(_ pattern: String, inWhole text: String) -> [String]? {
+    static func captures(_ pattern: String, inWhole text: String) -> [String]? {
         guard let expression = try? NSRegularExpression(pattern: #"\A(?:"# + pattern + #")\z"#),
               let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
         return (1..<match.numberOfRanges).map { Range(match.range(at: $0), in: text).map { String(text[$0]) } ?? "" }

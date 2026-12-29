@@ -1,16 +1,22 @@
 import AppKit
 import SwiftUI
 
-/// The chat composer's text field. Like desktop chat apps, Return sends and
-/// Shift-Return (or Option-Return) starts a new line; Return that confirms an
-/// input-method candidate, such as Zhuyin or Pinyin, never sends. Pasting or
+/// The text field of the chat composer and of project requests. In a chat, like
+/// desktop chat apps, Return sends and Shift-Return (or Option-Return) starts a
+/// new line; Return that confirms an input-method candidate, such as Zhuyin or
+/// Pinyin, never sends. Without `onSubmit`, Return starts a new line. Pasting or
 /// dropping images hands them to `onImages` instead of inserting text.
 struct ComposerTextView: NSViewRepresentable {
     @Binding var text: String
     var placeholder: String
     var isEditable: Bool
     var onImages: ([PendingImageAttachment]) -> Void
-    var onSubmit: () -> Void
+    var onSubmit: (() -> Void)?
+    /// Offers files for an `@…` being typed.
+    var completion: FileReferenceCompletion?
+    var takesInitialFocus = true
+    /// Makes the field as tall as its text, within these limits.
+    var heights: ClosedRange<CGFloat>?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -38,12 +44,14 @@ struct ComposerTextView: NSViewRepresentable {
         textView.setAccessibilityLabel(placeholder)
         textView.placeholderString = placeholder
         textView.onImages = { context.coordinator.parent.onImages($0) }
-        textView.onSubmit = { context.coordinator.parent.onSubmit() }
+        if onSubmit != nil { textView.onSubmit = { context.coordinator.parent.onSubmit?() } }
+        textView.completion = completion
         textView.string = text
         textView.isEditable = isEditable
+        textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
         // A composer is made when a chat is selected or created, so the user
         // can type at once. Later updates reuse it and never ask for focus.
-        textView.requestInitialFocus()
+        if takesInitialFocus { textView.requestInitialFocus() }
         scrollView.documentView = textView
         return scrollView
     }
@@ -51,6 +59,8 @@ struct ComposerTextView: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? AttachmentAwareTextView else { return }
+        context.coordinator.isUpdating = true
+        defer { context.coordinator.isUpdating = false }
         if textView.string != text, !textView.hasMarkedText() {
             textView.string = text
         }
@@ -59,8 +69,24 @@ struct ComposerTextView: NSViewRepresentable {
         textView.needsDisplay = true
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        guard let heights, let width = proposal.width, width.isFinite, width > 40,
+              let textView = nsView.documentView as? NSTextView else { return nil }
+        let padding = 2 * (textView.textContainerInset.width + (textView.textContainer?.lineFragmentPadding ?? 5))
+        // More text than this is taller than any limit used here.
+        let height = (String(text.prefix(4_000)) as NSString).boundingRect(
+            with: CGSize(width: width - padding, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: textView.font ?? .preferredFont(forTextStyle: .body)]
+        ).height + 2 * textView.textContainerInset.height
+        return CGSize(width: width, height: min(max(height.rounded(.up), heights.lowerBound), heights.upperBound))
+    }
+
+    @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ComposerTextView
+        /// Text that SwiftUI sets is not typing, and must not change view state.
+        fileprivate(set) var isUpdating = false
 
         /// The window's undo manager is shared by every text view in it, so
         /// each composer has its own and cannot undo another chat's typing.
@@ -73,6 +99,17 @@ struct ComposerTextView: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? NSTextView else { return }
             parent.text = textView.string
+            updateCompletion(textView)
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView else { return }
+            updateCompletion(textView)
+        }
+
+        private func updateCompletion(_ textView: NSTextView) {
+            guard let completion = parent.completion, !isUpdating else { return }
+            completion.update(text: textView.string as NSString, selection: textView.selectedRange(), hasMarkedText: textView.hasMarkedText())
         }
     }
 }
@@ -80,6 +117,9 @@ struct ComposerTextView: NSViewRepresentable {
 final class AttachmentAwareTextView: NSTextView {
     var onImages: (([PendingImageAttachment]) -> Void)?
     var onSubmit: (() -> Void)?
+    var completion: FileReferenceCompletion? {
+        didSet { completion?.replace = { [weak self] range, text in self?.replaceReference(in: range, with: text) } }
+    }
     var placeholderString: String = ""
     private var wantsInitialFocus = false
 
@@ -116,11 +156,32 @@ final class AttachmentAwareTextView: NSTextView {
     override func keyDown(with event: NSEvent) {
         let isReturn = event.keyCode == 36 || event.keyCode == 76
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if isReturn, !hasMarkedText(), modifiers.isDisjoint(with: [.shift, .option, .command, .control]) {
-            onSubmit?()
+        // While an input method composes, it gets every key, also Return and Esc.
+        if let key = completionKey(for: event), !hasMarkedText(), modifiers.isDisjoint(with: [.shift, .option, .command, .control]),
+           completion?.handle(key) == true {
+            return
+        }
+        if isReturn, let onSubmit, !hasMarkedText(), modifiers.isDisjoint(with: [.shift, .option, .command, .control]) {
+            onSubmit()
             return
         }
         super.keyDown(with: event)
+    }
+
+    private func completionKey(for event: NSEvent) -> FileReferenceCompletion.Key? {
+        switch event.keyCode {
+        case 126: .up
+        case 125: .down
+        case 36, 76, 48: .accept
+        case 53: .close
+        default: nil
+        }
+    }
+
+    /// Goes the way typing does, so it can be undone and is reported as a change.
+    private func replaceReference(in range: NSRange, with text: String) {
+        guard isEditable, !hasMarkedText(), NSMaxRange(range) <= (string as NSString).length else { return }
+        insertText(text, replacementRange: range)
     }
 
     override func paste(_ sender: Any?) {

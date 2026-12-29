@@ -2,9 +2,9 @@
 
 [英文版](PRODUCT_GAP_STUDY.md)
 
-**研究日期：** 2026-12-23。AgentBridge 的項目已於 2026-12-25 依 0.24.0 更新，其他產品沒有重新查看。
+**研究日期：** 2026-12-29，AgentBridge 與其他產品皆為同一天。
 
-**比較範圍：** AgentBridge 0.24.0 的原始碼與文件，對照六個產品的公開頁面：Codex App、Claude Code Desktop、Conductor、Orca、Emdash 與 Nimbalyst，另簡短說明 Cursor。這是功能與定位研究，沒有安裝或實測其他產品，也沒有測量模型品質、速度或費用。
+**比較範圍：** AgentBridge 0.24.2 之後的原始碼與文件，包含尚未發佈的功能（標示為**下一版**），對照七個產品的公開頁面：Codex App、Claude Code Desktop、Conductor、Orca、Emdash、Nimbalyst 與 Paradev（原名 Superset），另簡短說明 Cursor。這是功能與定位研究，沒有安裝或實測其他產品，也沒有測量模型品質、速度或費用。
 
 本版取代 2026-10-26 針對 AgentBridge 0.2.0 的研究，舊版仍保留在 Git 歷史中。
 
@@ -12,22 +12,24 @@
 
 0.2.0 研究指出的主要差距已經補上。AgentBridge 現在涵蓋完整流程：核准計畫、隔離修改、檢視差異、執行驗證，到開啟 PR。
 
-差距已經移到**第一次成果出來之後**。其他產品可以在差異的某一行留言、把失敗的 CI 檢查交回給 agent，以及在用量達到上限後繼續工作。AgentBridge 從 0.23.0 起有第一項。從 0.24.0 起有第二項的一部分：顯示 CI 結果，並把失敗紀錄放進下一次的變更請求。第三項也有一部分：辨識用量上限、協助切換供應商，並可在重置時提醒，但不會自動繼續。
+接下來的差距是**第一次成果出來之後**的流程，到下一版也會補上。AgentBridge 已有差異行留言（0.23.0）、CI 結果與用量上限協助（0.24.0）。下一版可以更新已開的 PR、在專案工作中使用圖片與 `@file`、依你的要求在重置後繼續失敗的請求、匯入 GitHub issue，以及檢查新版本。
 
-同時使用 Codex 和 Claude 已經不算特色，因為 Conductor、Orca、Emdash 和 Nimbalyst 都做得到。AgentBridge 仍然不同的地方，在於同時具備這幾項：經同意的跨供應商共享記憶、綁定確切計畫與差異的核准、付費呼叫前的額度檢查，以及能做出可審查修改的本機模型。
+其他產品也在前進。達到用量上限後繼續、把對話交給另一個 agent、把審查留言與失敗的檢查交回給 agent，現在都很常見。剩下的差距是**使用者不在場時的工作**：排程、內建瀏覽器、手機控制，以及不需使用者操作就修正失敗的檢查。AgentBridge 刻意在每一步要求核准，所以這個差距只適合補上一部分。
 
-**建議下一步：** 更新已開的 PR。
+AgentBridge 仍然不同的地方，在於同時具備這幾項：任何供應商或帳戶都能使用、切換時不必呼叫原模型的共享記憶；綁定確切計畫與差異的核准；付費呼叫前的額度檢查；以及能做出可審查修改的本機模型。單看其中一項，已經不像以前那麼獨特。
+
+**建議下一步：** 本機網頁預覽，並可把截圖附加到請求。
 
 ## 0.2.0 之後的變化
 
-| 0.2.0 研究指出的差距 | AgentBridge 0.24.0 |
+| 0.2.0 研究指出的差距 | AgentBridge 現況 |
 | --- | --- |
 | 無法安全交付程式修改 | 已補上：核准計畫、隔離修改、完整差異、逐檔還原、驗證、本機分支，確認後再 commit、push 與開 PR |
 | 看不到 agent 正在做什麼 | 已補上：活動時間軸與任務看板 |
 | 沒有多 agent 工作 | 大致補上：自主工作流程有規劃、研究、實作與審查角色，最多同時執行三項 |
 | 沒有 Skill 或 MCP 管理 | 大致補上：Skill 指令、本機 stdio MCP 伺服器與 Mac Control 預設，使用前都要逐一審查。不支援遠端 MCP 伺服器與 Skill 腳本 |
 | 修改時沒有 sandbox | Claude 修改執行已補上，使用 macOS Seatbelt sandbox。原生終端與本機 shell 的權限仍較廣 |
-| 輸入框只有文字，回覆沒有格式 | 聊天已補上：圖片、Markdown 與程式碼區塊。專案對話的回覆有格式，但不能附圖 |
+| 輸入框只有文字，回覆沒有格式 | 已補上：聊天有圖片、Markdown 與程式碼區塊；下一版的專案工作也能附圖 |
 | 介面只有中文，不能搜尋工作階段 | 已補上：英文與繁體中文、搜尋、篩選與批次移除 |
 | 不能選擇模型或推理強度 | 已補上：可依工作階段、聊天與工作流程角色選擇 |
 
@@ -35,37 +37,39 @@
 
 **有**與**部分**依據該產品自己的頁面。**未提及**表示讀過的頁面沒有寫到，不代表確定沒有這項功能。
 
-| 能力 | AgentBridge | Codex App | Claude Code Desktop | Conductor | Orca | Emdash | Nimbalyst |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 支援的 agent | Codex、Claude、本機模型 | Codex | Claude | Claude、Codex、Cursor 等 | 多種 CLI agent | 多種 CLI agent | Codex、Claude；其他為 alpha |
-| 隔離工作區 | 有 | 有 | 有 | 有 | 有 | 有 | 有 |
-| 差異審查 | 有 | 有 | 有 | 有 | 有 | 有 | 有 |
-| 在差異的行上留言 | 有 | 有 | 有 | 未提及 | 有 | 未提及 | 未提及 |
-| 開啟 PR | 有 | 有 | 有 | 有 | 有 | 有 | 未提及 |
-| CI 狀態或修正 | 部分：狀態與失敗紀錄；修正後會開新的 PR | 有 | 有 | 有 | 有 | 有 | 未提及 |
-| Issue 系統 | **沒有** | 未查 | 透過連接器 | 未查 | GitHub、Linear | GitHub、Linear、Jira 等 | 未提及 |
-| 圖片輸入 | 僅聊天 | 有 | 有 | 有 | 有 | 未提及 | 未提及 |
-| 同一供應商多個帳戶 | 有 | 部分：CLI 可存第二個登入 | 未提及 | 未提及 | 有 | 未提及 | 未提及 |
-| 達到用量上限後繼續 | 手動切換，並有通知與重置提醒 | 未提及 | 未提及 | 重置後自動繼續 | 自動繼續或更換帳戶 | 未提及 | 未提及 |
-| 交接給另一家供應商 | 有，含共享記憶 | 未提及 | 未提及 | 未提及 | 部分：未說明帶過去的內容 | 未提及 | 未提及 |
-| 本機模型 | 有：聊天與可審查的修改 | 未提及 | 未提及 | 未提及 | 未提及 | 未提及 | 未提及 |
-| 付費呼叫前檢查上限 | 有：Claude API | 未提及 | 未提及 | 僅顯示用量 | 顯示用量與警告 | 未提及 | 未提及 |
-| 排程工作 | **沒有** | 有 | 有 | 未查 | 未查 | 未提及 | 未提及 |
-| 瀏覽器或預覽 | **沒有** | 有 | 有 | 未查 | 未查 | 未提及 | 未提及 |
-| 手機或遠端控制 | **沒有** | 有 | 部分：遠端工作階段，手機另有文件 | 有 | 有 | SSH 專案 | iOS App |
-| 平台 | macOS | macOS、Windows；Linux 預覽版 | macOS、Windows；Linux 測試版 | macOS | macOS、Windows、Linux | macOS、Windows、Linux | macOS、Windows、Linux |
+| 能力 | AgentBridge | Codex App | Claude Code Desktop | Conductor | Orca | Emdash | Nimbalyst | Paradev |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 支援的 agent | Codex、Claude、本機模型 | Codex | Claude | Claude、Codex、Cursor 等 | 多種 CLI agent | 多種 CLI agent | Codex、Claude；其他為 alpha | 多種 CLI agent |
+| 隔離工作區 | 有 | 有 | 有 | 有 | 有 | 有 | 有 | 有 |
+| 差異審查 | 有 | 有 | 有 | 有 | 有 | 有 | 有 | 有 |
+| 在差異的行上留言 | 有 | 有 | 有 | 有 | 有 | 未提及 | 部分：顯示審查討論 | 有 |
+| 開啟 PR | 有 | 有 | 有 | 有 | 有 | 有 | 未提及 | 有 |
+| CI 狀態或修正 | 部分：狀態與失敗紀錄；修正可更新原 PR（下一版） | 有 | 有 | 有 | 有 | 有 | 部分：狀態 | 有 |
+| Issue 系統 | GitHub（下一版） | 未查 | 透過連接器 | GitHub、Linear | GitHub、Linear、Jira | GitHub、Linear、Jira 等 | 自有系統 | GitHub、Linear |
+| 圖片輸入 | 有；專案工作為下一版 | 有 | 有 | 有 | 有 | 未提及 | 有 | 未提及 |
+| 同一供應商多個帳戶 | 有 | 部分：CLI 可存第二個登入 | 未提及 | 未提及 | 有 | 未提及 | 未提及 | 有 |
+| 達到用量上限後繼續 | 手動切換或提醒；重置後重送一次，每次都要按一下（下一版） | 未提及 | 部分：更新日誌有提到 | 重置後自動繼續 | 預設自動繼續，或更換帳戶 | 未提及 | 未提及 | 提供切換帳戶 |
+| 交接給另一家供應商 | 有，含共享記憶 | 未提及 | 未提及 | 有：同一聊天換模型 | 有 | 未提及 | 未提及 | 有：終端工作階段的結尾 |
+| 本機模型 | 有：聊天與可審查的修改 | 未提及 | 未提及 | 未提及 | 未提及 | 未提及 | 有：LM Studio | 未提及 |
+| 付費呼叫前檢查上限 | 有：Claude API | 未提及 | 未提及 | 僅顯示用量 | 顯示用量與警告 | 未提及 | 僅顯示用量 | 僅顯示用量 |
+| 排程工作 | **沒有** | 有 | 有 | 有，雲端方案 | 有 | 有 | 有 | 有，付費方案 |
+| 瀏覽器或預覽 | **沒有** | 有 | 有 | 有 | 有 | 有 | 有 | 有 |
+| 手機或遠端控制 | **沒有** | 有 | 有 | 有 | 有 | SSH 專案 | iOS App | iOS、Android |
+| 平台 | macOS | macOS、Windows；Linux 預覽版 | macOS、Windows；Linux 測試版 | macOS | macOS、Windows、Linux | macOS、Windows、Linux | macOS、Windows、Linux | macOS；Linux 實驗版 |
 
 補充說明：
 
+- **Paradev** 原名 Superset，為開源軟體（MIT），另有付費的 Pro 方案。它交接時會帶過去終端工作階段最後 36,000 個字元。
 - **Conductor** 在 2026-11-04 宣布停止營運，又在 2026-11-13 撤回。之後持續更新，但未來比其他產品更不確定。
-- **Orca** 是最接近的競爭對手。它免費且開源，已經有多帳戶、用量追蹤、行留言與 CI 後續處理。
+- **Orca** 是最接近的競爭對手。它免費且開源，已經有多帳戶、用量追蹤、行留言、CI 後續處理與自動化。它預設會在重置後自動繼續聊天，AgentBridge 則每次都要按一下。
+- **Vibe Kanban** 即將停止服務，因此沒有列入。
 - **Cursor：** 更新日誌目前的標題是「Cursor is now Grok Build」，agent 文件也轉到 Grok Build 網站。該頁面記載了瀏覽器控制與讀取圖片。因為產品正在變動，所以沒有列入表格。
 - 也有小型選單列工具能自動切換 Codex 與 Claude 帳戶，所以單靠帳戶切換不足以成為賣點。
 
 ## AgentBridge 較強的地方
 
-1. **跨供應商記憶。** 對同一個 Repository 與 commit，Codex、Claude 與本機模型可以使用同一份經同意的對話紀錄。即使原本的供應商額度已用完，也能切換。讀過的其他頁面都沒有詳細說明這種做法。
-2. **範圍明確的核准。** 核准對應確切的計畫，驗證對應確切的差異，而且不會自動合併。
+1. **跨供應商記憶。** 對同一個 Repository 與 commit，Codex、Claude 與本機模型可以使用同一份對話紀錄。預設開啟，也可以逐一帳戶關閉。即使原本的供應商額度已用完，也能切換。Conductor、Orca 與 Paradev 現在也能交接，但讀過的頁面沒有提到由多個供應商與帳戶持續共用的紀錄。
+2. **範圍明確的核准。** 核准對應確切的計畫，驗證對應確切的差異，而且不會自動合併。更新 PR 也需要與第一次推送相同的核准、驗證與確認。
 3. **支出控制。** Claude API 呼叫在開始前，必須符合單次、每日、工作階段與每月上限。本機帳本不是 Anthropic 帳單的硬性上限。
 4. **本機模型。** 可以聊天、草擬文字並做出可審查的修改，不需要呼叫雲端。
 
@@ -73,23 +77,22 @@
 
 ## 剩餘差距與優先順序
 
-### P1：補完第一次成果之後的流程
+### 上一版研究之後已完成
 
-**0.23.0 已完成：** 差異行留言。在 **Changes** 選取程式行並留言，再把留言彙整成下一次修改要求，計畫仍需核准。
+- **0.23.0：** 差異行留言，並彙整成下一次的變更請求。
+- **0.24.0：** 已開 PR 的 CI 結果，失敗紀錄可以編輯後加入下一次請求；達到用量上限時的通知、快速接續與重置提醒。
+- **下一版：** 更新已開的 PR；專案對話與變更請求中的圖片與 `@file`；重置後自動重送一次，每次都要按一下；快速接續不再需要另外設定記憶；匯入 GitHub issue；手動檢查更新。
 
-**0.24.0 已完成：** 已開 PR 的 CI 結果。「查看 CI 結果」會透過 `gh` 讀取一次檢查狀態，GitHub Actions 的失敗紀錄可以先編輯，再加入「要變更什麼？」。沒有核准就不執行、不 push。
+### P1
 
-**0.24.0 已完成：** 達到用量上限時的協助。AgentBridge 會辨識供應商的上限錯誤，並提供「快速切換並接續到其他供應商」，或在知道重置時間時提醒。切換維持手動，因為每個帳戶各有自己的記憶同意設定。自主工作流程只會回報上限。
-
-1. **更新已開的 PR。** 目前修正必須套用到新的 branch，因此會開啟另一個 PR。應讓重新驗證過的修改，在同樣的確認後推送到原 PR 的 branch。
-2. **專案工作中的圖片與檔案引用。** 把聊天的圖片功能帶到專案對話與修改要求，並加入 `@file` 引用。
+1. **本機網頁預覽**，並可把截圖附加到請求。專案工作已能附圖，所以現在做最有用，而且多數比較的產品都有瀏覽器。
+2. **排程的唯讀工作**，例如每日審查，並遵守現有上限。
 
 ### P2：有用，但沒那麼急
 
-- **檢查更新。** AgentBridge 目前無法告訴使用者有新版本。一開始提供手動檢查 GitHub Releases 就夠了。
-- **匯入 GitHub issue**，作為計畫的起始內容。
-- **本機網頁預覽**，並可把截圖附加到訊息。
-- **排程的唯讀工作**，例如每日審查，並遵守現有上限。
+- **GitHub 的審查留言**，像現在的 CI 紀錄一樣，作為下一次變更請求的文字。
+- **在 GitHub 上更新過的 PR。** 在 GitHub 按下 **Update branch** 後，branch 會多出不是 AgentBridge 建立的 commit，所以 AgentBridge 會拒絕後續更新。
+- **更多 issue 系統**，例如 Linear，視使用者需求而定。
 
 ### 目前不建議
 
@@ -99,23 +102,25 @@
 
 ## 研究限制
 
+- 下一版的新功能只以自動化測試與模擬服務測過。真實的 GitHub、供應商、用量上限，以及執行中 App 的新畫面，仍有待實測。
 - Codex 與 Claude 的頁面太長，沒有逐字讀完，部分項目依據擷取的摘要。兩者的多數功能都沒有標示日期。
-- Emdash、Nimbalyst 與部分 Orca 資料來自 Repository 頁面，它們另外的文件可能列出更多功能。
-- AgentBridge 欄的**沒有**，是搜尋 0.22.0 原始碼後的結果；之後在比較的功能中，只新增了差異行留言（0.23.0）、CI 結果與用量上限協助（後兩項為 0.24.0）。
+- Orca、Emdash、Nimbalyst 與 Paradev 讀了 Repository 頁面與部分文件，其他頁面可能列出更多功能。
+- AgentBridge 欄的**沒有**，是搜尋原始碼後的結果。
 - AgentBridge 0.23.0 已在 Intel Mac 上以獨立測試資料實測：把差異行留言加入變更請求、重新開啟後保留留言與未完成的文字、不同工作階段互不混用，以及讀不到帳戶上限時的行為。仍有待實測：用 Shift 按行號選取多行、以真的 Codex、Claude 與本機模型執行並傳送圖片，以及在 Apple silicon 上啟動 App。
 - 用量上限協助也以同樣方式實測，使用模擬的 Codex 與 Claude 上限。提醒通知的實際送達，以及真實供應商的上限，仍有待實測。
 - 如果某個決定取決於其中一項，請先重新查看該產品的頁面。
 
 ## 資料來源
 
-讀取日期為 2026-12-23。
+讀取日期為 2026-12-29。Cursor 頁面、Conductor 的公告與帳戶切換工具則是 2026-12-23 讀取。
 
 - **Codex：** [App](https://learn.chatgpt.com/docs/app)、[功能](https://learn.chatgpt.com/docs/features)、[程式碼審查](https://learn.chatgpt.com/docs/code-review?surface=app)、[worktree](https://learn.chatgpt.com/docs/environments/git-worktrees)、[更新日誌](https://learn.chatgpt.com/docs/changelog)
 - **Claude Code Desktop：** [Desktop 參考文件](https://code.claude.com/docs/en/desktop)
 - **Conductor：** [更新日誌](https://www.conductor.build/changelog)、[停止營運公告](https://www.conductor.build/changelog/0.93.0-conductor-is-joining-meta)、[撤回公告](https://www.conductor.build/changelog/0.94.2-conductor-is-back)、[文件](https://www.conductor.build/docs)
 - **Orca：** [Repository](https://github.com/stablyai/orca)、[帳戶切換](https://orca.dev/docs/agents/codex-hot-swap)、[用量追蹤](https://orca.dev/docs/agents/usage-tracking)、[聊天](https://orca.dev/docs/agents/native-chat)
-- **Emdash：** [Repository](https://github.com/generalaction/emdash)
-- **Nimbalyst：** [Repository](https://github.com/Nimbalyst/nimbalyst)
+- **Paradev：** [Repository](https://github.com/ParadevAI/Paradev)、[文件](https://docs.paradev.com)
+- **Emdash：** [Repository](https://github.com/generalaction/emdash)、[文件索引](https://emdash.com/llms.txt)
+- **Nimbalyst：** [Repository](https://github.com/Nimbalyst/nimbalyst)、[文件](https://nimbalyst.com/docs)
 - **Cursor：** [更新日誌](https://cursor.com/changelog)、[agent 概覽](https://docs.grok.com/build/agents-window/agent/overview)
 - **第三方：** [Caprock 的桌面 App 比較](https://caprock.dev/guides/coding-agent-desktop-apps/)，用於平台支援資訊。Caprock 本身是競爭廠商。
 - **帳戶切換工具：** [claude-account-switcher](https://github.com/Symbioose/claude-account-switcher)、[claude-swap](https://github.com/realiti4/claude-swap)

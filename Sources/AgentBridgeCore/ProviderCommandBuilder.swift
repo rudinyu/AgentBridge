@@ -15,18 +15,12 @@ public enum ProviderCommandBuilder {
         modelChoice: ProviderModelChoice = .cliDefault,
         imagePaths: [String] = []
     ) throws -> [String] {
-        try ChatImagePayload.validateCount(imagePaths.count)
-        for path in imagePaths {
-            guard path.hasPrefix("/"), !path.contains(","), !path.contains("\0"), !path.contains("\n") else {
-                throw AgentBridgeError.invalidInput("An attached image path is not safe to pass to Codex.")
-            }
-        }
-        return try [
+        try [
             "--no-daemon",
             "--disable", "hooks", "--disable", "plugins", "--disable", "apps",
             "--disable", "skill_mcp_dependency_install", "--disable", "in_app_browser",
             "--sandbox", "read-only", "--cd", workspacePath, "exec"
-        ] + imagePaths.map { "--image=\($0)" } + [
+        ] + codexImageArguments(imagePaths) + [
             "--skip-git-repo-check", "--ephemeral",
             "--json", "--ignore-user-config", "--ignore-rules",
             "-c", "forced_login_method=\"chatgpt\"",
@@ -39,6 +33,18 @@ public enum ProviderCommandBuilder {
             "-c", "web_search=\"disabled\"",
             "-c", "history.persistence=\"none\""
         ] + codexModelArguments(modelChoice) + ["-"]
+    }
+
+    /// `--image=<path>` for each image. The option takes several values, so the
+    /// caller puts another option after it, never a positional argument.
+    private static func codexImageArguments(_ imagePaths: [String]) throws -> [String] {
+        try ChatImagePayload.validateCount(imagePaths.count)
+        for path in imagePaths {
+            guard path.hasPrefix("/"), !path.contains(","), !path.contains("\0"), !path.contains("\n") else {
+                throw AgentBridgeError.invalidInput("An attached image path is not safe to pass to Codex.")
+            }
+        }
+        return imagePaths.map { "--image=\($0)" }
     }
 
     /// Builds a Claude subscription conversation without persistent vendor
@@ -91,7 +97,8 @@ public enum ProviderCommandBuilder {
         activeMCPServers: [MCPServerCommandConfiguration] = [],
         mcpWorkingDirectory: String? = nil,
         mcpEnvironment: [String: String] = [:],
-        modelChoice: ProviderModelChoice = .cliDefault
+        modelChoice: ProviderModelChoice = .cliDefault,
+        imagePaths: [String] = []
     ) throws -> [String] {
         var arguments = [
             "--no-daemon",
@@ -104,6 +111,8 @@ public enum ProviderCommandBuilder {
             try validateResumeID(resumeID)
             arguments += ["resume", resumeID]
         }
+        // `exec resume` has its own image option, so this comes after it.
+        arguments += try codexImageArguments(imagePaths)
         arguments += [
             "--json", "--ignore-user-config", "--ignore-rules",
             "-c", "forced_login_method=\"chatgpt\"",
@@ -129,7 +138,8 @@ public enum ProviderCommandBuilder {
         activeMCPServers: [MCPServerCommandConfiguration] = [],
         mcpWorkingDirectory: String? = nil,
         mcpEnvironment: [String: String] = [:],
-        modelChoice: ProviderModelChoice = .cliDefault
+        modelChoice: ProviderModelChoice = .cliDefault,
+        imagePaths: [String] = []
     ) throws -> [String] {
         var arguments = [
             "--no-daemon",
@@ -141,6 +151,8 @@ public enum ProviderCommandBuilder {
             try validateResumeID(resumeID)
             arguments += ["resume", resumeID]
         }
+        // `exec resume` has its own image option, so this comes after it.
+        arguments += try codexImageArguments(imagePaths)
         arguments += [
             "--json", "--ignore-user-config", "--ignore-rules",
             "-c", "forced_login_method=\"chatgpt\"",
@@ -165,7 +177,8 @@ public enum ProviderCommandBuilder {
         activeMCPServers: [MCPServerCommandConfiguration] = [],
         mcpWorkingDirectory: String? = nil,
         mcpEnvironment: [String: String] = [:],
-        modelChoice: ProviderModelChoice = .cliDefault
+        modelChoice: ProviderModelChoice = .cliDefault,
+        streamJSONInput: Bool = false
     ) throws -> [String] {
         let mcpConfiguration = try claudeMCPConfiguration(
             servers: activeMCPServers,
@@ -186,7 +199,7 @@ public enum ProviderCommandBuilder {
             "--disable-slash-commands", "--no-chrome",
             "--settings", "{\"disableAllHooks\":true,\"apiKeyHelper\":\"\",\"forceLoginMethod\":\"claudeai\"}",
             "--tools", builtInTools.joined(separator: ","), "--add-dir", workspacePath,
-            "--input-format", "text"
+            "--input-format", streamJSONInput ? "stream-json" : "text"
         ]
         if stateless { arguments.append("--no-session-persistence") }
         arguments += try claudeModelArguments(modelChoice)
@@ -212,7 +225,8 @@ public enum ProviderCommandBuilder {
         activeMCPServers: [MCPServerCommandConfiguration] = [],
         mcpWorkingDirectory: String? = nil,
         mcpEnvironment: [String: String] = [:],
-        modelChoice: ProviderModelChoice = .cliDefault
+        modelChoice: ProviderModelChoice = .cliDefault,
+        streamJSONInput: Bool = false
     ) throws -> [String] {
         let mcpConfiguration = try claudeMCPConfiguration(
             servers: activeMCPServers,
@@ -233,7 +247,7 @@ public enum ProviderCommandBuilder {
             "--disable-slash-commands", "--no-chrome",
             "--settings", "{\"disableAllHooks\":true,\"apiKeyHelper\":\"\",\"forceLoginMethod\":\"claudeai\"}",
             "--tools", builtInTools.joined(separator: ","), "--add-dir", workspacePath,
-            "--input-format", "text"
+            "--input-format", streamJSONInput ? "stream-json" : "text"
         ]
         arguments += try claudeModelArguments(modelChoice)
         if !mcpToolNames.isEmpty { arguments += ["--allowedTools"] + mcpToolNames }
@@ -438,7 +452,8 @@ public enum ProviderCommandBuilder {
         activeMCPServers: [MCPServerCommandConfiguration] = [],
         mcpWorkingDirectory: String? = nil,
         mcpEnvironment: [String: String] = [:],
-        modelChoice: ProviderModelChoice = .cliDefault
+        modelChoice: ProviderModelChoice = .cliDefault,
+        streamJSONInput: Bool = false
     ) throws -> [String] {
         let cents = (budgetUSD * 100).rounded()
         guard budgetUSD.isFinite, budgetUSD >= 0.01, budgetUSD <= 140, abs((cents / 100) - budgetUSD) < 0.000_000_1 else {
@@ -464,7 +479,7 @@ public enum ProviderCommandBuilder {
             "--disable-slash-commands", "--no-chrome",
             "--settings", "{\"disableAllHooks\":true,\"apiKeyHelper\":\"\",\"forceLoginMethod\":\"console\"}",
             "--tools", builtInTools.joined(separator: ","), "--add-dir", workspacePath,
-            "--input-format", "text", "--no-session-persistence",
+            "--input-format", streamJSONInput ? "stream-json" : "text", "--no-session-persistence",
             "--max-budget-usd", formattedBudget, "--max-turns", "3"
         ]
         arguments += try claudeModelArguments(modelChoice)
