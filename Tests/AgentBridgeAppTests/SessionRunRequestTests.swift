@@ -291,7 +291,6 @@ final class SessionRunRequestTests: XCTestCase {
         let fixture = try makeFixture()
         let model = fixture.model
         let source = try await session(fixture), target = try await session(fixture, provider: .claude)
-        model.requestedAccessMode = .readOnly
         for profile in model.accountProfiles[.claude] ?? [] {
             try XCTUnwrap(model.service).setAccountSharedMemoryAllowed(id: profile.id, allowed: true)
         }
@@ -329,11 +328,101 @@ final class SessionRunRequestTests: XCTestCase {
         XCTAssertFalse(draft.isUnreviewedHandoff)
     }
 
+    private func quickContinue(_ source: SessionRecord, to provider: AgentProvider, _ fixture: Fixture) async throws -> SessionRecord {
+        let model = fixture.model
+        selectSession(source.id, in: model)
+        model.continuationTargetProvider = provider
+        model[continuation: source.id].prompt = "Continue here."
+        model.quickContinueAndSwitch()
+        try await waitUntil { !model.isSwitchingTarget && model.selectedSession?.provider == provider }
+        XCTAssertNil(model.errorMessage)
+        return try XCTUnwrap(model.selectedSession)
+    }
+
+    func testAQuickContinueKeepsTheAccessMode() async throws {
+        let cases: [(AccessMode, AgentProvider, AccessMode)] = [
+            (.readOnly, .claude, .readOnly), (.isolatedChanges, .claude, .isolatedChanges),
+            (.interactiveManualApproval, .claude, .interactiveManualApproval),
+            (.readOnly, .local, .readOnly), (.isolatedChanges, .local, .isolatedChanges), (.interactiveManualApproval, .local, .readOnly)
+        ]
+        for (mode, provider, expected) in cases {
+            let fixture = try makeFixture()
+            // Something else than the source has.
+            let requested: AccessMode = mode == .readOnly ? .interactiveManualApproval : .readOnly
+            fixture.model.setRequestedAccessMode(requested)
+            let source = try await session(fixture, mode)
+            let target = try await quickContinue(source, to: provider, fixture)
+            XCTAssertEqual(target.policy.accessMode, expected, "\(mode) to \(provider)")
+            XCTAssertEqual(target.snapshotCommit, source.snapshotCommit)
+            let draft = fixture.drafts.draft(for: target.id)
+            XCTAssertEqual(draft.runRequest, expected == .interactiveManualApproval ? "" : "Continue here.", "\(mode) to \(provider)")
+            XCTAssertEqual(draft.isUnreviewedHandoff, expected != .interactiveManualApproval)
+            if provider == .claude { XCTAssertEqual(fixture.model.requestedAccessMode, requested) }
+        }
+    }
+
+    func testAContinuedChangesSessionStartsWithoutThePlanAndFilesOfItsSource() async throws {
+        let fixture = try makeFixture()
+        let model = fixture.model
+        let source = try await session(fixture, .isolatedChanges)
+        XCTAssertNotNil(model.sessions.first { $0.id == source.id }?.approvedChangePlanDigest)
+        try Data("changed\n".utf8).write(to: URL(fileURLWithPath: source.workspacePath).appendingPathComponent("source.txt"))
+
+        let target = try await quickContinue(source, to: .claude, fixture)
+        XCTAssertNil(target.changePlan)
+        XCTAssertNil(target.approvedChangePlanDigest)
+        XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: target.workspacePath).appendingPathComponent("source.txt"), encoding: .utf8), "original\n")
+        model.runApprovedChanges()
+        XCTAssertFalse(model.isRunning)
+        XCTAssertEqual(model.errorMessage, "Save and explicitly approve the current work plan first.")
+        model.errorMessage = nil
+
+        // The next time the same session is used, and its text is kept.
+        fixture.drafts.draft(for: target.id).runRequest = "Mine"
+        let again = try await quickContinue(source, to: .claude, fixture)
+        XCTAssertEqual(again.id, target.id)
+        XCTAssertEqual(fixture.text(again), "Mine")
+        XCTAssertFalse(fixture.drafts.draft(for: again.id).isUnreviewedHandoff)
+    }
+
+    func testAPIModeDecidesTheModeAfterTheSwitch() async throws {
+        let fixture = try makeFixture()
+        let model = fixture.model
+        let codex = try await session(fixture, .isolatedChanges), claude = try await session(fixture, .isolatedChanges, provider: .claude)
+        func useClaudeAPI() throws {
+            model.settings.defaultProvider = .claude
+            model.settings.usageMode = .api
+            try model.persistSettings {
+                $0.defaultProvider = .claude
+                $0.usageMode = .api
+            }
+        }
+        try useClaudeAPI()
+        let paid = try await quickContinue(codex, to: .claude, fixture)
+        XCTAssertEqual(paid.policy.accessMode, .readOnly)
+        // Codex has no API mode, so the switch goes back to the subscription.
+        try useClaudeAPI()
+        let subscription = try await quickContinue(claude, to: .codex, fixture)
+        XCTAssertEqual(model.settings.usageMode, .subscription)
+        XCTAssertEqual(subscription.id, codex.id)
+    }
+
+    func testAProviderSwitchInTheSidebarStillUsesTheNewSessionMode() async throws {
+        let fixture = try makeFixture()
+        let model = fixture.model
+        let source = try await session(fixture)
+        selectSession(source.id, in: model)
+        model.selectDefaultProvider(.claude)
+        try await waitUntil { !model.isSwitchingTarget && model.selectedSession?.provider == .claude }
+        XCTAssertEqual(model.selectedSession?.policy.accessMode, .interactiveManualApproval)
+        let target = try XCTUnwrap(model.selectedSession)
+        XCTAssertEqual(fixture.text(target), "")
+    }
+
     func testClearingTheMemoryClearsTheHandoffPromptOfThatSession() async throws {
         let fixture = try makeFixture()
         let model = fixture.model
         let source = try await session(fixture), target = try await session(fixture, provider: .claude)
-        model.requestedAccessMode = .readOnly
         selectSession(source.id, in: model)
         model.continuationTargetProvider = .claude
         model[continuation: source.id].prompt = "Continue here."

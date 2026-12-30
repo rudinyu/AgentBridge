@@ -259,7 +259,6 @@ final class SessionNotesAndHandoffDraftTests: XCTestCase {
         // Saving a handoff also reads the memory. The notes stay not loaded until the next read.
         try fixture.repairReads(of: fixture.b)
         XCTAssertFalse(model.memoryNotesAreLoaded)
-        model.requestedAccessMode = .readOnly
         model.continuationTargetProvider = .claude
         model.errorMessage = nil
         model.quickContinueAndSwitch()
@@ -409,7 +408,6 @@ final class SessionNotesAndHandoffDraftTests: XCTestCase {
         for late in [false, true] {
             let (fixture, requests) = try await makeDraftFixture()
             let model = fixture.model, helper = model.localHelper, a = fixture.a
-            model.requestedAccessMode = .readOnly
             selectSession(a.id, in: model)
             model[continuation: a.id].done = "Mine"
             model.continuationTargetProvider = .claude

@@ -130,6 +130,7 @@ final class UpdateCheckerTests: XCTestCase {
         await assertFails("HTTP status 503", .response(503, [:], Data()))
         await assertFails("could not reach GitHub", .failure(.notConnectedToInternet))
         await assertFails("did not answer in time", .failure(.timedOut))
+        await assertFails("a firewall app may be blocking AgentBridge", .failure(.timedOut))
     }
 
     func testOnlyThisProjectsReleasePageIsOpened() async throws {

@@ -2485,7 +2485,7 @@
 "GitHub's answer could not be recognized." = "GitHub's answer could not be recognized.";
 "GitHub has no published release of AgentBridge to compare with." = "GitHub has no published release of AgentBridge to compare with.";
 "This Mac could not reach GitHub. Check the network connection, then try again." = "This Mac could not reach GitHub. Check the network connection, then try again.";
-"GitHub did not answer in time. Try again later." = "GitHub did not answer in time. Try again later.";
+"GitHub did not answer in time. Try again later. If other apps can reach GitHub, a firewall app may be blocking AgentBridge." = "GitHub did not answer in time. Try again later. If other apps can reach GitHub, a firewall app may be blocking AgentBridge.";
 "Could not connect to GitHub safely: %@" = "Could not connect to GitHub safely: %@";
 "value.file.added" = "added";
 "value.file.modified" = "modified";

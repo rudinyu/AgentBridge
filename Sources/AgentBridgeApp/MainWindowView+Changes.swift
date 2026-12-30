@@ -101,7 +101,8 @@ extension MainWindowView {
                 sessionID: session.id,
                 field: .plan,
                 placeholder: model.localized("What should change?"),
-                heights: 32...170,
+                // A long request scrolls, so that Draft plan stays in sight below it.
+                heights: 32...80,
                 isLocked: model.changes.isDraftingSelectedPlan
             )
             // A new field per session, so an unfinished input-method
@@ -150,15 +151,18 @@ extension MainWindowView {
 
     /// The change run's request, for Codex, Claude and Local alike.
     func runRequestEditor(_ session: SessionRecord) -> some View {
-        ProjectRequestEditor(
-            model: model,
-            sessionID: session.id,
-            field: .run,
-            placeholder: model.localized("Describe the change to run (type @ to name a project file)"),
-            heights: 70...120,
-            isLocked: false
-        )
-        .id(session.id)
+        VStack(alignment: .leading, spacing: 6) {
+            ProjectRequestEditor(
+                model: model,
+                sessionID: session.id,
+                field: .run,
+                placeholder: model.localized("Describe the change to run (type @ to name a project file)"),
+                heights: 70...120,
+                isLocked: false
+            )
+            .id(session.id)
+            unreviewedHandoffNotice(model.changes.drafts.draft(for: session.id))
+        }
     }
 
     /// Beside the approval: what goes with the run besides the plan and its text.

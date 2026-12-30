@@ -11,19 +11,20 @@ extension MainWindowView {
                 if session.policy.accessMode == .isolatedChanges {
                     usageLimitBanner(session)
                     changeWorkflowPanel(session)
-                    activityTimeline
+                    // Short, because the changes are the work here.
+                    activityTimeline(maxListHeight: 52)
                 } else if session.provider == .local {
                     ProjectTranscript(model: model).id(session.id)
                     composer(session)
-                    activityTimeline
+                    activityTimeline()
                 } else if session.policy.accessMode == .readOnly {
                     ProjectTranscript(model: model).id(session.id)
                     usageLimitBanner(session)
                     composer(session)
-                    activityTimeline
+                    activityTimeline()
                 } else {
                     interactivePanel(session)
-                    activityTimeline
+                    activityTimeline()
                 }
             } else {
                 ContentUnavailableView("Select or Create a Session", systemImage: "bubble.left.and.bubble.right", description: Text("Choose a Git repository first, then start a project conversation pinned to a commit."))
@@ -92,7 +93,8 @@ extension MainWindowView {
     }
 
     /// The open sections can be taller than the window, so the panel scrolls once the
-    /// parts below it are down to their smallest size.
+    /// parts below it are down to their smallest size. In a changes session it leaves
+    /// part of the height to the changes, however much is open.
     func memoryPanel(_ session: SessionRecord) -> some View {
         ScrollViewReader { proxy in
             GroupBox { memoryPanelContent(session) }
@@ -110,7 +112,7 @@ extension MainWindowView {
     private static let quickContinueID = "quick-continue"
 
     private func memoryPanelContent(_ session: SessionRecord) -> some View {
-        ShrinkingScrollView(minHeight: 110) {
+        ShrinkingScrollView(minHeight: 110, maxShare: session.policy.accessMode == .isolatedChanges ? 0.6 : 1) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Label("Shared Project Memory", systemImage: "brain.head.profile")
@@ -328,7 +330,7 @@ extension MainWindowView {
         }
     }
 
-    var activityTimeline: some View {
+    func activityTimeline(maxListHeight: CGFloat = 220) -> some View {
         GroupBox("Activity timeline") {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Ordered, redacted audit events. Progress, responses, and claims show what the underlying CLI reported; verification includes the process exit code and elapsed time.")
@@ -355,7 +357,7 @@ extension MainWindowView {
                             }
                         }
                     }
-                    .frame(maxHeight: 220)
+                    .frame(maxHeight: maxListHeight)
                 }
             }
         }
@@ -443,11 +445,7 @@ extension MainWindowView {
                     if model.selectedSessionIsRunning { Button("Cancel") { model.cancelRun() } }
                 }
             }
-            if draft.isUnreviewedHandoff {
-                Label("This handoff prompt is untrusted historical context. Review and edit it before sending.", systemImage: "exclamationmark.triangle")
-                    .font(.caption2).foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            unreviewedHandoffNotice(draft)
             Text(model.localized(session.provider == .local
                 ? "Prompts and responses are stored in shared memory only after a successful turn. Context compression preserves recent turns and the exact current request."
                 : "Prompts and responses enter shared memory only after a successful completion. The key is not saved."))
@@ -476,6 +474,16 @@ extension MainWindowView {
                     .frame(minWidth: 760, minHeight: 620)
                     .environment(\.locale, model.appLanguage.locale)
             }
+        }
+    }
+
+    /// Below the text a handoff filled in, until the user edits it.
+    @ViewBuilder
+    func unreviewedHandoffNotice(_ draft: SessionReviewDraft) -> some View {
+        if draft.isUnreviewedHandoff {
+            Label("This handoff prompt is untrusted historical context. Review and edit it before sending.", systemImage: "exclamationmark.triangle")
+                .font(.caption2).foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
