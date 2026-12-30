@@ -85,4 +85,18 @@ final class AccessModeDefaultTests: XCTestCase {
         XCTAssertEqual(DiscussionHandoffReviewView.defaultAccessMode(for: .claude, usageMode: .api), .readOnly)
         XCTAssertEqual(DiscussionHandoffReviewView.defaultAccessMode(for: .local, usageMode: .subscription), .readOnly)
     }
+
+    func testAQuickContinueKeepsTheSourcesModeAsFarAsTheTargetAllows() throws {
+        let model = try makeTestAppModel()
+        for mode in [AccessMode.readOnly, .isolatedChanges, .interactiveManualApproval] {
+            let local: AccessMode = mode == .interactiveManualApproval ? .readOnly : mode
+            model.settings.usageMode = .subscription
+            XCTAssertEqual(model.switchedSessionAccessMode(for: .codex, keeping: mode), mode)
+            XCTAssertEqual(model.switchedSessionAccessMode(for: .claude, keeping: mode), mode)
+            XCTAssertEqual(model.switchedSessionAccessMode(for: .local, keeping: mode), local)
+            model.settings.usageMode = .api
+            XCTAssertEqual(model.switchedSessionAccessMode(for: .claude, keeping: mode), .readOnly)
+            XCTAssertEqual(model.switchedSessionAccessMode(for: .local, keeping: mode), local, "API mode is Claude's.")
+        }
+    }
 }

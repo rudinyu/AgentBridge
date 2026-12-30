@@ -188,7 +188,7 @@ public struct UpdateChecker: Sendable {
         case .notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost, .dnsLookupFailed, .dataNotAllowed:
             .invalidInput("This Mac could not reach GitHub. Check the network connection, then try again.")
         case .timedOut:
-            .invalidInput("GitHub did not answer in time. Try again later.")
+            .invalidInput("GitHub did not answer in time. Try again later. If other apps can reach GitHub, a firewall app may be blocking AgentBridge.")
         default:
             .invalidInput("Could not connect to GitHub safely: \(error.localizedDescription)")
         }

@@ -892,8 +892,10 @@ final class AppModel {
         }
     }
 
+    /// `keepsAccessMode` is for a quick continue; see `switchedSessionAccessMode`.
     func selectDefaultProvider(
         _ provider: AgentProvider,
+        keepsAccessMode: Bool = false,
         onSessionSwitch: (@MainActor (Result<SessionRecord, Error>) -> Void)? = nil
     ) {
         guard !hasActiveAutonomousWorkflow, !chats.hasActiveDiscussionOperation else {
@@ -902,7 +904,7 @@ final class AppModel {
         }
         if settings.defaultProvider == provider {
             if let anchor = selectedSession, let onSessionSwitch {
-                selectOrCreateSession(for: provider, anchoredTo: anchor, onCompletion: onSessionSwitch)
+                selectOrCreateSession(for: provider, anchoredTo: anchor, keepsAccessMode: keepsAccessMode, onCompletion: onSessionSwitch)
             }
             return
         }
@@ -928,7 +930,7 @@ final class AppModel {
             usage.discardUsageControls()
             refresh(forceUsageStatistics: true)
             if let anchor = selectedSession {
-                selectOrCreateSession(for: provider, anchoredTo: anchor, onCompletion: onSessionSwitch)
+                selectOrCreateSession(for: provider, anchoredTo: anchor, keepsAccessMode: keepsAccessMode, onCompletion: onSessionSwitch)
             }
         } catch {
             settings = previous
@@ -2035,11 +2037,12 @@ final class AppModel {
             continuations[source.id] = nil
             localHelper.dropHandoffDraft(sessionID: source.id)
             status = localized("Quick continuation saved. Switching to the selected provider and account…")
-            selectDefaultProvider(targetProvider) { [weak self] result in
+            selectDefaultProvider(targetProvider, keepsAccessMode: true) { [weak self] result in
                 guard let self else { return }
                 switch result {
                 case .success(let targetSession):
-                    if targetSession.policy.accessMode == .readOnly || targetSession.provider == .local {
+                    // A native terminal has no field to fill; its user copies the handoff.
+                    if targetSession.policy.accessMode != .interactiveManualApproval {
                         self.changes.drafts.draft(for: targetSession.id)
                             .prefillRunRequest(document.suggestedPrompt, isHandoff: true)
                     }
@@ -2318,7 +2321,15 @@ final class AppModel {
     /// user picked another), defaulting to read-only on Local or API provider switches.
     /// The anchor's mode is not copied, so switching from a read-only session
     /// does not keep every later session read-only.
-    func switchedSessionAccessMode(for provider: AgentProvider) -> AccessMode {
+    ///
+    /// A quick continue goes on with the same work, so it passes the mode of its
+    /// source as `sourceMode` and keeps that, as far as the target allows it.
+    func switchedSessionAccessMode(for provider: AgentProvider, keeping sourceMode: AccessMode? = nil) -> AccessMode {
+        if let sourceMode {
+            // API mode does not apply to Local, which can also make isolated changes.
+            if provider == .local { return sourceMode == .interactiveManualApproval ? .readOnly : sourceMode }
+            return settings.usageMode == .api ? .readOnly : sourceMode
+        }
         if provider == .local || settings.usageMode == .api { return .readOnly }
         // Read-only only because the default provider is local: not the user's choice.
         return accessModeWasLimitedToReadOnly ? .interactiveManualApproval : requestedAccessMode
@@ -2327,11 +2338,12 @@ final class AppModel {
     func selectOrCreateSession(
         for provider: AgentProvider,
         anchoredTo anchor: SessionRecord,
+        keepsAccessMode: Bool = false,
         onCompletion: (@MainActor (Result<SessionRecord, Error>) -> Void)? = nil
     ) {
         guard isProjectConversationActive else { return }
         guard let profileID = selectedProfileIDs[provider], let service else { return }
-        let access = switchedSessionAccessMode(for: provider)
+        let access = switchedSessionAccessMode(for: provider, keeping: keepsAccessMode ? anchor.policy.accessMode : nil)
         if let match = sessions.first(where: {
             $0.provider == provider
                 && ($0.accountProfileID ?? AccountProfile.defaultID(for: provider)) == profileID

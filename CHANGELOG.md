@@ -17,6 +17,12 @@
 ### Changed
 
 - **Quick continue in another provider** no longer asks you to allow shared memory first. It is on for every account unless you turned it off; if you did, the button reads **Turn on shared memory and continue** and does both in one click. If the handoff cannot be saved, the account keeps the setting it had. The per-account switch and `profiles memory` are unchanged.
+- In an isolated-changes session the changes get most of the window. The activity timeline is shorter, opened sections of **Shared Project Memory** leave room for the changes, and a long **What should change?** scrolls, so **Draft plan** stays in sight in the smallest window. Other sessions look as before.
+- When the update check gets no answer from GitHub in time, the message says that a firewall app may be blocking AgentBridge.
+
+### Fixed
+
+- **Quick continue in another provider** keeps the access mode of the conversation you continue, instead of using **New session access mode**, which opened an interactive terminal for a read-only conversation. API mode still gives a read-only session, and so does a local model instead of an interactive terminal. In an isolated-changes target the suggested prompt fills an empty **Run request**, marked as not reviewed; the source's plan, approval and files are not carried over. Switching the provider or account in the sidebar works as before.
 
 ## 0.24.2 — 2026-12-29
 
