@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A long message in a project conversation, such as the prompt **Quick continue in another provider** fills in, stays inside its box. It used to be drawn over the box's border and the notice below it. The box grows with the text while the transcript or the activity timeline can give way, and otherwise the text scrolls.
+
 ## 0.25.0 — 2026-12-30
 
 ### Added

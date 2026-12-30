@@ -15,12 +15,12 @@ extension MainWindowView {
                     activityTimeline(maxListHeight: 52)
                 } else if session.provider == .local {
                     ProjectTranscript(model: model).id(session.id)
-                    composer(session)
+                    composer(session).layoutPriority(Self.composerPriority)
                     activityTimeline()
                 } else if session.policy.accessMode == .readOnly {
                     ProjectTranscript(model: model).id(session.id)
                     usageLimitBanner(session)
-                    composer(session)
+                    composer(session).layoutPriority(Self.composerPriority)
                     activityTimeline()
                 } else {
                     interactivePanel(session)
@@ -33,6 +33,10 @@ extension MainWindowView {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+
+    /// A long message gets its height before the transcript and the timeline, and
+    /// after the usage-limit banner, which has priority 1.
+    private static let composerPriority = 0.5
 
     /// The quick continue section may be closed or scrolled out of sight above, so its
     /// button asks the memory panel to open it and scroll to it.
