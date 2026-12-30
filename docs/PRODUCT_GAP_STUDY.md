@@ -4,7 +4,7 @@
 
 **Research date:** 2026-12-29, for AgentBridge and the other products.
 
-**Scope:** AgentBridge source and documentation after 0.24.2, including features that are not released yet (marked **next release**), compared with public pages of seven products: the Codex app, Claude Code Desktop, Conductor, Orca, Emdash, Nimbalyst and Paradev (formerly Superset), with a short note on Cursor. This is a feature and positioning study. The other products were not installed or tested, and model quality, speed and cost were not measured.
+**Scope:** AgentBridge source and documentation as of 0.25.0, compared with public pages of seven products: the Codex app, Claude Code Desktop, Conductor, Orca, Emdash, Nimbalyst and Paradev (formerly Superset), with a short note on Cursor. This is a feature and positioning study. The other products were not installed or tested, and model quality, speed and cost were not measured.
 
 This edition replaces the 2026-10-26 study of AgentBridge 0.2.0, which remains in the Git history.
 
@@ -12,7 +12,7 @@ This edition replaces the 2026-10-26 study of AgentBridge 0.2.0, which remains i
 
 The main gap of the 0.2.0 study is closed. AgentBridge now covers the loop from an approved plan to an isolated change, a diff, a verification run and a pull request.
 
-The gap that followed, **what happens after the first result**, is closed as well with the next release. AgentBridge has comments on diff lines (0.23.0), CI results and help at a usage limit (0.24.0), and in the next release it updates an open pull request, takes images and `@file` in project work, continues a failed request after the reset when asked, imports a GitHub issue and checks for a new version.
+The gap that followed, **what happens after the first result**, is closed as well with 0.25.0. AgentBridge has comments on diff lines (0.23.0), CI results and help at a usage limit (0.24.0), and in 0.25.0 it updates an open pull request, takes images and `@file` in project work, continues a failed request after the reset when asked, imports a GitHub issue and checks for a new version.
 
 The others moved too. Continuing after a usage limit, handing a conversation to another agent, and sending review comments and failing checks back to an agent are now common. The remaining gap is **work without the user present**: schedules, an in-app browser, phone control, and repair of failing checks without a step by the user. AgentBridge asks for approval at each step by design, so only part of this gap should be closed.
 
@@ -29,7 +29,7 @@ What still sets AgentBridge apart is the combination: shared memory that any pro
 | No multi-agent work | Mostly closed: autonomous workflow with planner, researcher, implementer and reviewer roles, up to three runs at once |
 | No Skills or MCP management | Mostly closed: Skill instructions, local stdio MCP servers and Mac Control presets, each reviewed before use. Remote MCP servers and Skill scripts are not supported |
 | No sandbox for changes | Closed for Claude change runs, which use a macOS Seatbelt sandbox. The native terminal and local shell keep wider access |
-| Text-only message box, plain replies | Closed: images, Markdown and code blocks in Chats and, with the next release, images in project work |
+| Text-only message box, plain replies | Closed: images, Markdown and code blocks in Chats and, since 0.25.0, images in project work |
 | Chinese-only interface, no session search | Closed: English and Traditional Chinese, search, filters and bulk removal |
 | No model or effort choice | Closed: chosen per session, chat and workflow role |
 
@@ -44,11 +44,11 @@ What still sets AgentBridge apart is the combination: shared memory that any pro
 | Diff review | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Comments on diff lines | Yes | Yes | Yes | Yes | Yes | Not found | Partial: shows review threads | Yes |
 | Opens pull requests | Yes | Yes | Yes | Yes | Yes | Yes | Not found | Yes |
-| CI status or fixes | Partial: status and failing logs; a fix can update the pull request (next release) | Yes | Yes | Yes | Yes | Yes | Partial: status | Yes |
-| Issue trackers | GitHub (next release) | Not checked | Through connectors | GitHub, Linear | GitHub, Linear, Jira | GitHub, Linear, Jira and others | Its own tracker | GitHub, Linear |
-| Image input | Yes; project work in the next release | Yes | Yes | Yes | Yes | Not found | Yes | Not found |
+| CI status or fixes | Partial: status and failing logs; a fix can update the pull request (0.25.0) | Yes | Yes | Yes | Yes | Yes | Partial: status | Yes |
+| Issue trackers | GitHub (0.25.0) | Not checked | Through connectors | GitHub, Linear | GitHub, Linear, Jira | GitHub, Linear, Jira and others | Its own tracker | GitHub, Linear |
+| Image input | Yes; project work since 0.25.0 | Yes | Yes | Yes | Yes | Not found | Yes | Not found |
 | Several accounts per provider | Yes | Partial: second login in the CLI | Not found | Not found | Yes | Not found | Not found | Yes |
-| Continues after a usage limit | Manual switch or reminder; one retry after the reset for each click (next release) | Not found | Partial: mentioned in the changelog | Resumes at reset | Resumes by default, or changes account | Not found | Not found | Offers to switch account |
+| Continues after a usage limit | Manual switch or reminder; one retry after the reset for each click (0.25.0) | Not found | Partial: mentioned in the changelog | Resumes at reset | Resumes by default, or changes account | Not found | Not found | Offers to switch account |
 | Handoff to another provider | Yes, with shared memory | Not found | Not found | Yes: same chat, another model | Yes | Not found | Not found | Yes: end of the terminal session |
 | Local models | Yes: chat and reviewed changes | Not found | Not found | Not found | Not found | Not found | Yes: LM Studio | Not found |
 | Limits checked before a paid call | Yes: Claude API | Not found | Not found | Usage view only | Usage view and warnings | Not found | Usage view only | Usage view only |
@@ -81,7 +81,7 @@ These strengths suit people who use more than one subscription and want to appro
 
 - **0.23.0:** comments on diff lines, collected into the next change request.
 - **0.24.0:** CI results for opened pull requests, with a failing log that can be edited into the next request; notices, quick continue and a reminder at a usage limit.
-- **Next release:** updating an open pull request; images and `@file` in project conversations and change requests; one automatic retry after a reset, for each click; quick continue without a separate memory step; GitHub issue import; a manual update check.
+- **0.25.0:** updating an open pull request; images and `@file` in project conversations and change requests; one automatic retry after a reset, for each click; quick continue without a separate memory step; GitHub issue import; a manual update check.
 
 ### P1
 
@@ -102,7 +102,7 @@ These strengths suit people who use more than one subscription and want to appro
 
 ## Limits of this study
 
-- The new features of the next release were tested with automated tests and simulated services only. Real GitHub, real providers, a real usage limit and the new screens in the running app still need a live check.
+- The features added in 0.25.0 were tested with automated tests and, in a running test build, with simulated services. Real GitHub, real providers, a real usage limit and the update check in the app still need a live check.
 - The Codex and Claude pages were too long to read in full, so some entries rely on extracted summaries. Neither page set gives dates for most features.
 - For Orca, Emdash, Nimbalyst and Paradev, the repository page and some documentation pages were read. Other pages may list more.
 - **No** in the AgentBridge column was checked by searching the source.
