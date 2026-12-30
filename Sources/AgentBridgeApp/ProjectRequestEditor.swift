@@ -43,7 +43,6 @@ struct ProjectRequestEditor: View {
                         takesInitialFocus: false,
                         heights: heights
                     )
-                    .frame(minHeight: heights.lowerBound, maxHeight: heights.upperBound)
                 }
             }
             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9))

@@ -267,4 +267,202 @@ final class ConversationLayoutTests: XCTestCase {
         }
         XCTAssertGreaterThan(heights[0], heights[1])
     }
+
+    // MARK: Long text in a message box
+
+    private static let longText = String(repeating: "Continue the work from the handoff in shared memory and check each file. ", count: 12)
+
+    /// The text's scroll view, by its placeholder.
+    private func editor(_ placeholder: String, in fixture: Fixture) throws -> NSScrollView {
+        try XCTUnwrap(views(AttachmentAwareTextView.self, in: fixture.host).first { $0.placeholderString.hasPrefix(placeholder) }?.enclosingScrollView, placeholder)
+    }
+
+    /// The text fills its box, so what is above and below stays as far from the
+    /// text as it is with a short one. Drawn outside the box it would be closer.
+    private func gaps(around editor: NSScrollView, in fixture: Fixture) throws -> (above: CGFloat, below: CGFloat) {
+        let panels = panels(fixture)
+        let index = try XCTUnwrap(panels.firstIndex(of: editor))
+        let text = frame(editor, in: fixture)
+        return (text.minY - frame(panels[index - 1], in: fixture).maxY, frame(panels[index + 1], in: fixture).minY - text.maxY)
+    }
+
+    private func image() throws -> PendingImageAttachment {
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        return PendingImageAttachment(
+            data: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])), thumbnail: NSImage(size: NSSize(width: 64, height: 64))
+        )
+    }
+
+    func testALongMessageStaysInItsBox() throws {
+        for height in [CGFloat(780), 813, 1_600] {
+            for expanded in [false, true] {
+                for banner in [false, true] {
+                    let fixture = try makeFixture(banner: banner, expanded: expanded, height: height)
+                    let draft = fixture.model.changes.drafts.draft(for: try XCTUnwrap(fixture.model.selectedSessionID))
+                    let header = try headerTop(fixture)
+                    for handoff in [false, true] {
+                        let name = "height \(height), expanded \(expanded), banner \(banner), handoff \(handoff)"
+                        func fill(_ text: String) {
+                            draft.runRequest = ""
+                            draft.prefillRunRequest(text, isHandoff: handoff)
+                            settle(0.15)
+                        }
+                        fill("Short")
+                        XCTAssertEqual(draft.isUnreviewedHandoff, handoff)
+                        let editor = try editor("Message", in: fixture)
+                        XCTAssertEqual(editor.frame.height, 78, accuracy: 0.5, name)
+                        let short = try gaps(around: editor, in: fixture)
+                        let room = try XCTUnwrap(panels(fixture).dropFirst().first).frame.height
+                        fill(Self.longText)
+                        let long = try gaps(around: editor, in: fixture)
+                        XCTAssertEqual(long.above, short.above, accuracy: 0.5, name)
+                        XCTAssertEqual(long.below, short.below, accuracy: 0.5, name)
+                        XCTAssertEqual(try headerTop(fixture), header, accuracy: 0.5, name)
+                        let content = try XCTUnwrap(editor.documentView).frame.height
+                        XCTAssertGreaterThan(content, 100, name)
+                        if room >= 60 {
+                            XCTAssertGreaterThanOrEqual(editor.frame.height, content - 0.5, "The transcript gives way. \(name)")
+                        } else {
+                            XCTAssertGreaterThanOrEqual(editor.frame.height, 77.5, name)
+                        }
+                        fill(String(repeating: Self.longText, count: 4))
+                        XCTAssertLessThanOrEqual(editor.frame.height, 118.5, name)
+                        XCTAssertEqual(try gaps(around: editor, in: fixture).below, short.below, accuracy: 0.5, name)
+                        XCTAssertEqual(try headerTop(fixture), header, accuracy: 0.5, name)
+                    }
+                }
+            }
+        }
+    }
+
+    func testALongMessageWithImagesOrTheFileListStaysInItsBox() throws {
+        for height in [CGFloat(780), 813, 1_600] {
+            for expanded in [false, true] {
+                let name = "height \(height), expanded \(expanded)"
+                let fixture = try makeFixture(banner: false, expanded: expanded, height: height)
+                let draft = fixture.model.changes.drafts.draft(for: try XCTUnwrap(fixture.model.selectedSessionID))
+                let header = try headerTop(fixture)
+                draft.addImages([try image()], to: .run)
+                draft.runRequest = "Short"
+                settle()
+                let editor = try editor("Message", in: fixture)
+                let below = try gaps(around: editor, in: fixture).below
+                draft.runRequest = Self.longText
+                settle()
+                XCTAssertEqual(try gaps(around: editor, in: fixture).below, below, accuracy: 0.5, "images, \(name)")
+                XCTAssertEqual(try headerTop(fixture), header, accuracy: 0.5, "images, \(name)")
+                draft.removeImages(Set(draft.runImages.map(\.id)), from: .run)
+                settle()
+                let withoutImages = try gaps(around: editor, in: fixture).below
+                let textView = try XCTUnwrap(editor.documentView as? AttachmentAwareTextView)
+                textView.setSelectedRange(NSRange(location: (textView.string as NSString).length, length: 0))
+                textView.insertText("@sour", replacementRange: textView.selectedRange())
+                settle(1)
+                XCTAssertEqual(textView.completion?.isOpen, true, name)
+                XCTAssertEqual(try gaps(around: editor, in: fixture).below, withoutImages, accuracy: 0.5, "file list, \(name)")
+                XCTAssertEqual(try headerTop(fixture), header, accuracy: 0.5, "file list, \(name)")
+            }
+        }
+    }
+
+    /// These are in a panel that scrolls: whatever the text adds to its height, the
+    /// panel's content gets as well, and the text starts where it did.
+    func testLongChangeRequestsStayInTheirBoxes() throws {
+        for height in [CGFloat(780), 813, 1_600] {
+            for expanded in [false, true] {
+                for banner in [false, true] {
+                    let fixture = try makeFixture(.isolatedChanges, banner: banner, expanded: expanded, height: height)
+                    let draft = fixture.model.changes.drafts.draft(for: try XCTUnwrap(fixture.model.selectedSessionID))
+                    for (placeholder, field, limits) in [
+                        ("What should change?", SessionReviewDraft.Field.plan, CGFloat(32)...CGFloat(80)), ("Describe the change", .run, 70...120)
+                    ] {
+                        func fill(_ text: String) {
+                            switch field {
+                            case .plan: draft.requestText = text
+                            case .run:
+                                draft.runRequest = ""
+                                draft.prefillRunRequest(text, isHandoff: true)
+                            }
+                            settle(0.15)
+                        }
+                        for images in [[], [try image()]] {
+                            let name = "\(placeholder) height \(height), expanded \(expanded), banner \(banner), images \(images.count)"
+                            draft.addImages(images, to: field)
+                            fill("Short")
+                            let editor = try editor(placeholder, in: fixture)
+                            let content = try XCTUnwrap(editor.enclosingScrollView?.documentView)
+                            let top = editor.convert(editor.bounds, to: content).minY
+                            let rest = content.frame.height - editor.frame.height
+                            XCTAssertEqual(editor.frame.height, limits.lowerBound, accuracy: 0.5, name)
+                            fill(String(repeating: Self.longText, count: 4))
+                            XCTAssertEqual(editor.frame.height, limits.upperBound, accuracy: 0.5, name)
+                            XCTAssertEqual(editor.convert(editor.bounds, to: content).minY, top, accuracy: 0.5, name)
+                            XCTAssertEqual(content.frame.height - editor.frame.height, rest, accuracy: 0.5, name)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func testALongChatMessageStaysInItsBox() throws {
+        for height in [CGFloat(780), 813, 1_600] {
+            for images in [[], [try image()]] {
+                let model = try makeTestAppModel()
+                model.chats.createDiscussion(provider: .codex, profileID: account)
+                let chat = try XCTUnwrap(model.chats.selectedDiscussion)
+                try showLimit(for: .chat(chat.id), in: model)
+                model.chats.addDraftImages(images, to: chat.id)
+                let fixture = host(MainWindowView(model: model), height: height)
+                let header = try headerTop(fixture)
+                let editor = try editor("Message", in: fixture)
+                let short = frame(editor, in: fixture)
+                XCTAssertTrue((59.5...150.5).contains(short.height))
+                model.chats.updateDraft(for: chat.id) { $0.text = String(repeating: Self.longText, count: 4) }
+                settle()
+                XCTAssertEqual(frame(editor, in: fixture), short, "It scrolls. height \(height), images \(images.count)")
+                XCTAssertGreaterThan(try XCTUnwrap(editor.documentView).frame.height, short.height)
+                XCTAssertEqual(try headerTop(fixture), header, accuracy: 0.5)
+            }
+        }
+    }
+
+    /// The sizes a stack asks for to find out how far a view can shrink and grow.
+    func testTheTextTakesOnlyTheHeightItIsOffered() throws {
+        struct Probe: Layout {
+            let proposal: ProposedViewSize
+            let answer: (CGSize) -> Void
+            func sizeThatFits(proposal _: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+                let size = subviews[0].sizeThatFits(proposal)
+                answer(size)
+                return CGSize(width: 400, height: 400)
+            }
+            func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {}
+        }
+        func size(_ text: String, _ width: CGFloat?, _ height: CGFloat?) throws -> CGSize {
+            var result: CGSize?
+            let probe = Probe(proposal: ProposedViewSize(width: width, height: height), answer: { result = $0 })
+            let host = NSHostingView(rootView: probe {
+                ComposerTextView(text: .constant(text), placeholder: "", isEditable: true, onImages: { _ in }, takesInitialFocus: false, heights: 78...118)
+            })
+            host.frame = NSRect(x: 0, y: 0, width: 400, height: 400)
+            host.layoutSubtreeIfNeeded()
+            return try XCTUnwrap(result)
+        }
+        let long = String(repeating: Self.longText, count: 4)
+        for (height, expected) in [(nil, 118), (0, 78), (90, 90), (500, 118), (CGFloat.infinity, 118)] as [(CGFloat?, CGFloat)] {
+            XCTAssertEqual(try size(long, 400, height).height, expected, "\(String(describing: height))")
+            XCTAssertEqual(try size("Short", 400, height).height, 78, "\(String(describing: height))")
+            // Also while a stack asks how wide it can be.
+            for width in [nil, 0, CGFloat.infinity] as [CGFloat?] {
+                XCTAssertTrue((78...118).contains(try size(long, width, height).height), "\(String(describing: width)) \(String(describing: height))")
+            }
+        }
+        XCTAssertEqual(try size(long, 0, 0).width, 0)
+        XCTAssertEqual(try size(long, 400, 0).width, 400)
+        XCTAssertEqual(try size(long, .infinity, 0).width, .infinity)
+    }
 }

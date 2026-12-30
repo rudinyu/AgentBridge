@@ -15,7 +15,8 @@ struct ComposerTextView: NSViewRepresentable {
     /// Offers files for an `@…` being typed.
     var completion: FileReferenceCompletion?
     var takesInitialFocus = true
-    /// Makes the field as tall as its text, within these limits.
+    /// Makes the field as tall as its text, within these limits. With less room
+    /// than that it is as tall as the room, but not below the lower limit, and scrolls.
     var heights: ClosedRange<CGFloat>?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -69,9 +70,18 @@ struct ComposerTextView: NSViewRepresentable {
         textView.needsDisplay = true
     }
 
+    /// Never taller than what is proposed, except for the lower limit: what is
+    /// around the field gives it only that much, so more would be drawn outside it.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
-        guard let heights, let width = proposal.width, width.isFinite, width > 40,
-              let textView = nsView.documentView as? NSTextView else { return nil }
+        guard let heights, let textView = nsView.documentView as? NSTextView else { return nil }
+        let width = max(proposal.width ?? 0, 0)
+        let height = min(textHeight(of: textView, width: width, within: heights), proposal.height ?? .infinity)
+        return CGSize(width: width, height: max(height, heights.lowerBound))
+    }
+
+    private func textHeight(of textView: NSTextView, width: CGFloat, within heights: ClosedRange<CGFloat>) -> CGFloat {
+        // A stack also asks for no width and for endless width, to learn how flexible the field is.
+        guard width.isFinite, width > 40 else { return heights.lowerBound }
         let padding = 2 * (textView.textContainerInset.width + (textView.textContainer?.lineFragmentPadding ?? 5))
         // More text than this is taller than any limit used here.
         let height = (String(text.prefix(4_000)) as NSString).boundingRect(
@@ -79,7 +89,7 @@ struct ComposerTextView: NSViewRepresentable {
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: textView.font ?? .preferredFont(forTextStyle: .body)]
         ).height + 2 * textView.textContainerInset.height
-        return CGSize(width: width, height: min(max(height.rounded(.up), heights.lowerBound), heights.upperBound))
+        return min(max(height.rounded(.up), heights.lowerBound), heights.upperBound)
     }
 
     @MainActor
