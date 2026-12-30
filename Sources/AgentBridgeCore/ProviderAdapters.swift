@@ -209,6 +209,7 @@ public final class ProviderAdapter: Sendable {
         provider: AgentProvider,
         session: SessionRecord,
         prompt: String,
+        images: [ChatImagePayload] = [],
         executableURL: URL,
         environment: [String: String],
         cancellationRequestURL: URL?,
@@ -224,6 +225,8 @@ public final class ProviderAdapter: Sendable {
             provider: provider,
             privateDirectory: mcpPrivateDirectory(from: environment, fallback: session.workspacePath)
         )
+        let input = try projectRunInput(provider: provider, prompt: prompt, images: images, environment: environment, session: session)
+        defer { input.removeImageCopies() }
         let arguments: [String]
         if let apiBudgetUSD {
             guard provider == .claude, resumeID == nil else {
@@ -235,7 +238,8 @@ public final class ProviderAdapter: Sendable {
                 activeMCPServers: activeMCPServers,
                 mcpWorkingDirectory: session.workspacePath,
                 mcpEnvironment: mcpEnvironment,
-                modelChoice: session.modelChoice
+                modelChoice: session.modelChoice,
+                streamJSONInput: !images.isEmpty
             )
         } else {
             switch provider {
@@ -247,7 +251,8 @@ public final class ProviderAdapter: Sendable {
                     activeMCPServers: activeMCPServers,
                     mcpWorkingDirectory: session.workspacePath,
                     mcpEnvironment: mcpEnvironment,
-                    modelChoice: session.modelChoice
+                    modelChoice: session.modelChoice,
+                    imagePaths: input.imagePaths
                 )
             case .claude:
                 arguments = try ProviderCommandBuilder.claudeReadOnlyArguments(
@@ -258,7 +263,8 @@ public final class ProviderAdapter: Sendable {
                     activeMCPServers: activeMCPServers,
                     mcpWorkingDirectory: session.workspacePath,
                     mcpEnvironment: mcpEnvironment,
-                    modelChoice: session.modelChoice
+                    modelChoice: session.modelChoice,
+                    streamJSONInput: !images.isEmpty
                 )
             case .local:
                 throw AgentBridgeError.sessionMismatch("Local models do not run through a CLI, MCP or project tools.")
@@ -277,7 +283,7 @@ public final class ProviderAdapter: Sendable {
             arguments: arguments,
             environment: environment,
             workingDirectoryURL: URL(fileURLWithPath: session.workspacePath, isDirectory: true),
-            standardInput: Data(prompt.utf8),
+            standardInput: input.standardInput,
             timeout: 300,
             outputLimit: 1_048_576,
             cancellationRequestURL: cancellationRequestURL,
@@ -307,35 +313,20 @@ public final class ProviderAdapter: Sendable {
         onProgress: (@Sendable (String) -> Void)? = nil,
         cancellation: CancellationFlag = CancellationFlag()
     ) async throws -> (ProcessResult, ProviderOutput) {
-        try ChatImagePayload.validateCount(images.count)
+        let input = try Self.runInput(provider: provider, prompt: prompt, images: images, imageDirectory: discussionWorkspaceURL)
         let arguments: [String]
-        var standardInput = Data(prompt.utf8)
         switch provider {
         case .codex:
-            // Codex reads images from files, so they are copied into the
-            // run's private, disposable working folder under fixed names.
-            var imagePaths: [String] = []
-            for (index, image) in images.enumerated() {
-                let url = discussionWorkspaceURL.appendingPathComponent(
-                    "attached-image-\(index + 1).\(image.mediaType.fileExtension)",
-                    isDirectory: false
-                )
-                try ChatAttachmentStore.writeNewPrivateFile(image.data, to: url)
-                imagePaths.append(url.path)
-            }
             arguments = try ProviderCommandBuilder.codexDiscussionArguments(
                 workspacePath: discussionWorkspaceURL.path,
                 modelChoice: modelChoice,
-                imagePaths: imagePaths
+                imagePaths: input.imagePaths
             )
         case .claude:
             arguments = try ProviderCommandBuilder.claudeDiscussionArguments(
                 modelChoice: modelChoice,
                 streamJSONInput: !images.isEmpty
             )
-            if !images.isEmpty {
-                standardInput = try ProviderCommandBuilder.claudeStreamJSONUserMessage(prompt: prompt, images: images)
-            }
         case .local:
             throw AgentBridgeError.sessionMismatch("Local models use a direct local HTTP connection and do not launch a CLI.")
         }
@@ -354,7 +345,7 @@ public final class ProviderAdapter: Sendable {
             arguments: arguments,
             environment: environment,
             workingDirectoryURL: discussionWorkspaceURL,
-            standardInput: standardInput,
+            standardInput: input.standardInput,
             timeout: 300,
             outputLimit: 1_048_576,
             cancellationRequestURL: cancellationRequestURL,
@@ -371,6 +362,7 @@ public final class ProviderAdapter: Sendable {
         provider: AgentProvider,
         session: SessionRecord,
         prompt: String,
+        images: [ChatImagePayload] = [],
         executableURL: URL,
         environment: [String: String],
         cancellationRequestURL: URL?,
@@ -384,6 +376,8 @@ public final class ProviderAdapter: Sendable {
             provider: provider,
             privateDirectory: mcpPrivateDirectory(from: environment, fallback: session.workspacePath)
         )
+        let input = try projectRunInput(provider: provider, prompt: prompt, images: images, environment: environment, session: session)
+        defer { input.removeImageCopies() }
         var arguments: [String]
         switch provider {
         case .codex:
@@ -393,7 +387,8 @@ public final class ProviderAdapter: Sendable {
                 activeMCPServers: activeMCPServers,
                 mcpWorkingDirectory: session.workspacePath,
                 mcpEnvironment: mcpEnvironment,
-                modelChoice: session.modelChoice
+                modelChoice: session.modelChoice,
+                imagePaths: input.imagePaths
             )
         case .claude:
             arguments = try ProviderCommandBuilder.claudeChangeArguments(
@@ -403,7 +398,8 @@ public final class ProviderAdapter: Sendable {
                 activeMCPServers: activeMCPServers,
                 mcpWorkingDirectory: session.workspacePath,
                 mcpEnvironment: mcpEnvironment,
-                modelChoice: session.modelChoice
+                modelChoice: session.modelChoice,
+                streamJSONInput: !images.isEmpty
             )
         case .local:
             throw AgentBridgeError.sessionMismatch("Local change runs use the direct selected-file patch operation.")
@@ -425,7 +421,7 @@ public final class ProviderAdapter: Sendable {
             arguments: arguments,
             environment: environment,
             workingDirectoryURL: URL(fileURLWithPath: session.workspacePath, isDirectory: true),
-            standardInput: Data(prompt.utf8),
+            standardInput: input.standardInput,
             timeout: 900,
             outputLimit: 1_048_576,
             cancellationRequestURL: cancellationRequestURL,
@@ -436,6 +432,78 @@ public final class ProviderAdapter: Sendable {
         if result.timedOut { throw AgentBridgeError.processTimedOut }
         if result.wasCancelled { throw AgentBridgeError.processCancelled }
         return (result, try Self.confirmedOutput(provider: provider, result: result))
+    }
+
+    /// What a run sends besides its options.
+    private struct RunInput {
+        var standardInput: Data
+        /// Copies for Codex, which reads images from files.
+        var imagePaths: [String] = []
+        /// The folder made for the copies of a project run, removed with them.
+        var imageCopiesURL: URL?
+
+        func removeImageCopies() {
+            if let imageCopiesURL { try? FileManager.default.removeItem(at: imageCopiesURL) }
+        }
+    }
+
+    /// Claude gets images on standard input; for Codex they are copied to
+    /// private files with fixed names in `imageDirectory`.
+    private static func runInput(
+        provider: AgentProvider,
+        prompt: String,
+        images: [ChatImagePayload],
+        imageDirectory: URL
+    ) throws -> RunInput {
+        try ChatImagePayload.validateCount(images.count)
+        var input = RunInput(standardInput: Data(prompt.utf8))
+        guard !images.isEmpty else { return input }
+        switch provider {
+        case .codex:
+            for (index, image) in images.enumerated() {
+                let url = imageDirectory.appendingPathComponent(
+                    "attached-image-\(index + 1).\(image.mediaType.fileExtension)",
+                    isDirectory: false
+                )
+                try ChatAttachmentStore.writeNewPrivateFile(image.data, to: url)
+                input.imagePaths.append(url.path)
+            }
+        case .claude:
+            input.standardInput = try ProviderCommandBuilder.claudeStreamJSONUserMessage(prompt: prompt, images: images)
+        case .local:
+            throw AgentBridgeError.sessionMismatch("Local models use a direct local HTTP connection and do not launch a CLI.")
+        }
+        return input
+    }
+
+    /// As `runInput`, for a run in a project. Its copies go into a new folder in
+    /// the run's private temporary folder, never into the project workspace.
+    private func projectRunInput(
+        provider: AgentProvider,
+        prompt: String,
+        images: [ChatImagePayload],
+        environment: [String: String],
+        session: SessionRecord
+    ) throws -> RunInput {
+        guard provider == .codex, !images.isEmpty else {
+            return try Self.runInput(provider: provider, prompt: prompt, images: images, imageDirectory: URL(fileURLWithPath: session.workspacePath, isDirectory: true))
+        }
+        let workspace = URL(fileURLWithPath: session.workspacePath, isDirectory: true).standardizedFileURL.path
+        guard let path = environment["TMPDIR"], path.hasPrefix("/"), !path.contains("\0"),
+              !(URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path + "/").hasPrefix(workspace + "/") else {
+            throw AgentBridgeError.invalidInput("Images need a private temporary folder outside the project; nothing was sent.")
+        }
+        let copies = URL(fileURLWithPath: path, isDirectory: true)
+            .appendingPathComponent("attached-images-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: copies, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        do {
+            var input = try Self.runInput(provider: provider, prompt: prompt, images: images, imageDirectory: copies)
+            input.imageCopiesURL = copies
+            return input
+        } catch {
+            try? FileManager.default.removeItem(at: copies)
+            throw error
+        }
     }
 
     /// The output of a run that succeeded. A run that did not is checked for a

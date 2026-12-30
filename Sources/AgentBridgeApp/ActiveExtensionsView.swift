@@ -160,7 +160,7 @@ struct ActiveExtensionsView: View {
                 if let profile = model.boundProfile(for: scope), !profile.allowsSharedMemory {
                     Image(systemName: "hand.raised")
                         .foregroundStyle(.orange)
-                        .help(model.localized("This account has not allowed shared memory. Cross-provider task and diff transfer will be blocked by its consent setting."))
+                        .help(model.localized("Shared memory is turned off for this account, so cross-provider task and diff transfer is blocked."))
                 }
             } else {
                 Text("No project session to enable extensions for. Choose or create one.")

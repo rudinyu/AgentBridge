@@ -36,6 +36,11 @@ struct AgentBridgeApp: App {
         // lets content run underneath the title bar.
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
+        .commands { UpdateCheckCommands() }
+
+        Window("AgentBridge Updates", id: UpdateCheckModel.windowID) { UpdateCheckView() }
+            .windowResizability(.contentMinSize)
+            .commandsRemoved()
     }
 }
 
@@ -44,5 +49,6 @@ struct ContentView: View {
 
     var body: some View {
         MainWindowView(model: owner.model)
+            .background(WindowCloseObserver { [model = owner.model] in model.usageLimits.continuations.windowClosed() })
     }
 }

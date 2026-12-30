@@ -11,7 +11,7 @@ import Foundation
 extension BridgeService {
     static let gitHubCLIFallbackDirectories = ["/opt/homebrew/bin", "/usr/local/bin"]
     private static let maximumPullRequestTitleBytes = 1_024
-    private static let maximumPullRequestTextBytes = 60_000
+    static let maximumPullRequestTextBytes = 60_000
 
     // MARK: Preview
 
@@ -93,7 +93,7 @@ extension BridgeService {
     static func completedPullRequestSteps(_ session: SessionRecord) -> [PullRequestStep] {
         var steps: [PullRequestStep] = []
         if session.appliedCommit != nil { steps.append(.commit) }
-        if session.pushedRemote != nil { steps.append(.push) }
+        if let pushed = session.lastPushedCommit, pushed == session.appliedCommit { steps.append(.push) }
         if session.pullRequestURL != nil { steps.append(.pullRequest) }
         return steps
     }
@@ -133,6 +133,9 @@ extension BridgeService {
         try requireIsolatedChangesSession(session)
         guard let branch = session.appliedBranchName else {
             throw AgentBridgeError.invalidInput("Apply the verified changes to a local branch first.")
+        }
+        guard !session.hasUnfinishedPullRequestUpdate else {
+            throw AgentBridgeError.invalidInput("An update of this pull request was started but not finished. Update the pull request again to finish it.")
         }
         let worktree = try workspaceManager.validatedApplyWorktree(for: session)
         let source = URL(fileURLWithPath: session.sourceRepositoryPath, isDirectory: true).standardizedFileURL
@@ -174,6 +177,7 @@ extension BridgeService {
                     "refs/heads/\(branch):refs/heads/\(branch)"
                 ], timeout: 300, cancellation: cancellation)
                 session.pushedRemote = remote.name
+                session.pushedCommit = session.appliedCommit
                 session.pushedAt = Date()
                 session.updatedAt = Date()
                 try store.saveSession(session)
@@ -297,6 +301,7 @@ extension BridgeService {
         )
         let commit = try await publishingGitText(["-C", worktree.path, "rev-parse", "--verify", "HEAD^{commit}"], cancellation: cancellation).lowercased()
         session.appliedCommit = commit
+        session.appliedDiffDigest = diff.digest
         session.updatedAt = Date()
         try store.saveSession(session)
         try store.appendEvent(AuditEvent(
@@ -309,7 +314,7 @@ extension BridgeService {
 
     /// Before pushing: the branch tip is the recorded commit and the worktree has
     /// nothing else in it, so what leaves this Mac is what was verified.
-    private func requireCommittedWorktree(session: SessionRecord, worktree: URL) async throws {
+    func requireCommittedWorktree(session: SessionRecord, worktree: URL) async throws {
         let tip = try await publishingGitText(["-C", worktree.path, "rev-parse", "--verify", "HEAD^{commit}"]).lowercased()
         guard let commit = session.appliedCommit, tip == commit else {
             throw AgentBridgeError.sessionMismatch("The branch tip is not the commit AgentBridge made, so nothing was pushed.")
@@ -408,7 +413,7 @@ extension BridgeService {
         return components.string ?? url
     }
 
-    private func remoteHeadBranch(remote: String, in source: URL) async throws -> String? {
+    func remoteHeadBranch(remote: String, in source: URL) async throws -> String? {
         let result = try await runPublishingGit(
             ["-C", source.path, "symbolic-ref", "--quiet", "--short", "refs/remotes/\(remote)/HEAD"],
             allowedExitCodes: [0, 1, 128]
@@ -572,7 +577,7 @@ extension BridgeService {
         }
     }
 
-    private func writePrivatePublishingFile(_ text: String, name: String) throws -> URL {
+    func writePrivatePublishingFile(_ text: String, name: String) throws -> URL {
         let url = try publishingTemporaryDirectory.appendingPathComponent("\(name)-\(UUID().uuidString.lowercased()).txt")
         guard FileManager.default.createFile(atPath: url.path, contents: Data(text.utf8), attributes: [.posixPermissions: 0o600]) else {
             throw AgentBridgeError.persistence("Could not write a temporary file for the commit or pull request.")
@@ -583,7 +588,7 @@ extension BridgeService {
     /// The user's Git, with hooks and fsmonitor off: the worktree's files came from
     /// a model, and a tracked hook folder could otherwise run them.
     @discardableResult
-    private func runPublishingGit(
+    func runPublishingGit(
         _ arguments: [String],
         standardInput: Data = Data(),
         timeout: TimeInterval = 60,
@@ -601,7 +606,7 @@ extension BridgeService {
         )
     }
 
-    private func publishingGitText(_ arguments: [String], cancellation: CancellationFlag = CancellationFlag()) async throws -> String {
+    func publishingGitText(_ arguments: [String], cancellation: CancellationFlag = CancellationFlag()) async throws -> String {
         let result = try await runPublishingGit(arguments, cancellation: cancellation)
         let value = String(decoding: result.standardOutput, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !result.outputWasTruncated, !value.isEmpty else {

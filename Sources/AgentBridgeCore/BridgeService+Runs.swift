@@ -129,6 +129,7 @@ extension BridgeService {
     public func runReadOnly(
         sessionID: UUID,
         prompt: String,
+        images: [Data] = [],
         apiRequest: APIUsageRequest? = nil,
         cancellation: CancellationFlag = CancellationFlag(),
         onProgress: (@Sendable (String) -> Void)? = nil,
@@ -137,9 +138,11 @@ extension BridgeService {
         allowBoundProfileWithoutGlobalSelection: Bool = false,
         allowSharedMemoryForRun: Bool = true,
         maximumMCPToolCallsPerServer: Int? = nil,
-        waitsForRunSlot: Bool = false
+        waitsForRunSlot: Bool = false,
+        resolvesFileReferences: Bool = true
     ) async throws -> ProviderOutput {
         try validateRunRequest(prompt: prompt, maximumMCPToolCallsPerServer: maximumMCPToolCallsPerServer)
+        let imagePayloads = try Self.imagePayloads(images)
         let initialSession = try loadSession(sessionID)
         if initialSession.provider == .local {
             guard apiRequest == nil else {
@@ -167,9 +170,11 @@ extension BridgeService {
                 profile: profile,
                 settings: settings.localModel,
                 prompt: prompt,
+                images: imagePayloads,
                 cancellation: cancellation,
                 onProgress: onProgress,
-                allowSharedMemory: allowSharedMemoryForRun
+                allowSharedMemory: allowSharedMemoryForRun,
+                resolvesFileReferences: resolvesFileReferences
             )
         }
         let apiMode = settings.usageMode == .api
@@ -196,8 +201,9 @@ extension BridgeService {
         try verifyExtensionInvocation(extensionInvocation, expectedFingerprint: expectedExtensionFingerprint)
         let mcpControlPlane = try makeMCPRunDirectoryLease(for: extensionInvocation, session: session, providerTemporaryDirectory: temp)
         defer { mcpControlPlane?.remove() }
+        let currentRequest = resolvesFileReferences ? try await promptNamingFileReferences(prompt, session: session) : prompt
         let (sharedPrompt, memoryContext, compression) = try promptWithSharedMemory(
-            prompt,
+            currentRequest,
             session: session,
             profile: profile,
             includeMemory: allowSharedMemoryForRun
@@ -254,6 +260,7 @@ extension BridgeService {
                     : "Extension fingerprint \(extensionInvocation.fingerprint.prefix(12)); Skills \(extensionInvocation.skills.count), MCP servers \(extensionInvocation.mcpServers.count)."
                 try store.appendEvent(AuditEvent(sessionID: sessionID, kind: "run.started", message: "Started a read-only run with subscription sign-in.\(extensionText) Each turn builds fresh context from the AgentBridge transcript and shared memory and does not resume native CLI history. Prompt content is not written to audit files."))
             }
+            recordAttachedImages(images.count, sessionID: sessionID)
             try? store.appendEvent(AuditEvent(
                 sessionID: sessionID,
                 kind: "context.compressed",
@@ -272,6 +279,7 @@ extension BridgeService {
                 provider: session.provider,
                 session: session,
                 prompt: providerPrompt,
+                images: imagePayloads,
                 executableURL: executable,
                 environment: environment,
                 cancellationRequestURL: store.cancellationRequestURL(for: sessionID),
@@ -324,7 +332,7 @@ extension BridgeService {
                     try sharedMemoryStore.appendTurn(
                         scope: memoryScope(for: session),
                         provider: session.provider,
-                        userText: prompt,
+                        userText: Self.storedRequestText(prompt, imageCount: images.count),
                         assistantText: output.text,
                         knownSecrets: apiRequest.map { [$0.apiKey] } ?? []
                     )
@@ -442,9 +450,11 @@ extension BridgeService {
         profile: AccountProfile,
         settings: LocalModelSettings,
         prompt: String,
+        images: [ChatImagePayload],
         cancellation: CancellationFlag,
         onProgress: (@Sendable (String) -> Void)?,
-        allowSharedMemory: Bool
+        allowSharedMemory: Bool,
+        resolvesFileReferences: Bool
     ) async throws -> ProviderOutput {
         guard profile.provider == .local else {
             throw AccountProfileError.providerMismatch(profile.id, .local)
@@ -454,8 +464,11 @@ extension BridgeService {
             throw AgentBridgeError.invalidInput("Select a model in Local Model Settings first.")
         }
         try await workspaceManager.validateWorkspace(for: session, accessMode: .readOnly)
+        let currentRequest = resolvesFileReferences
+            ? try await promptIncludingFileReferences(prompt, session: session, settings: settings)
+            : prompt
         let (providerPrompt, memoryContext, compression, projectInstructions) = try await localPromptWithProjectInstructions(
-            prompt,
+            currentRequest,
             session: session,
             profile: profile,
             settings: settings,
@@ -479,6 +492,7 @@ extension BridgeService {
                 kind: "local.context.prepared",
                 message: Self.contextCompressionAuditSummary(compression.report)
             ))
+            recordAttachedImages(images.count, sessionID: session.id)
             recordProjectInstructions(projectInstructions, session: session)
             if let memoryContext {
                 try store.appendEvent(AuditEvent(
@@ -490,6 +504,7 @@ extension BridgeService {
             let response = try await localModelClient.generate(
                 settings: settings,
                 prompt: providerPrompt,
+                images: images,
                 cancellationRequestURL: store.cancellationRequestURL(for: session.id),
                 cancellation: cancellation,
                 onProgress: { emitter.emit($0) }
@@ -516,7 +531,7 @@ extension BridgeService {
                     try sharedMemoryStore.appendTurn(
                         scope: memoryScope(for: session),
                         provider: .local,
-                        userText: prompt,
+                        userText: Self.storedRequestText(prompt, imageCount: images.count),
                         assistantText: output.text
                     )
                 } catch {
@@ -610,6 +625,7 @@ extension BridgeService {
     public func runChanges(
         sessionID: UUID,
         prompt: String,
+        images: [Data] = [],
         planID: UUID,
         reviewedDigest: String,
         cancellation: CancellationFlag = CancellationFlag(),
@@ -619,8 +635,10 @@ extension BridgeService {
         allowBoundProfileWithoutGlobalSelection: Bool = false,
         allowSharedMemoryForRun: Bool = true,
         maximumMCPToolCallsPerServer: Int? = nil,
-        waitsForRunSlot: Bool = false
+        waitsForRunSlot: Bool = false,
+        resolvesFileReferences: Bool = true
     ) async throws -> ProviderOutput {
+        let imagePayloads = try Self.imagePayloads(images)
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPrompt.isEmpty else { throw AgentBridgeError.invalidInput("Enter content to send to the assistant.") }
         guard trimmedPrompt.utf8.count <= 256_000 else { throw AgentBridgeError.invalidInput("Prompts can contain up to 256 KiB.") }
@@ -673,9 +691,10 @@ extension BridgeService {
                 throw AgentBridgeError.invalidChangePlan("The shared memory changed after this plan was approved. Approve the plan again to use the current memory.")
             }
         }
+        let currentRequest = resolvesFileReferences ? try await promptNamingFileReferences(trimmedPrompt, session: session) : trimmedPrompt
         let (promptWithMemory, memoryContext) = includesMemory
-            ? try legacyPromptWithSharedMemory(trimmedPrompt, session: session, profile: profile)
-            : (trimmedPrompt, nil)
+            ? try legacyPromptWithSharedMemory(currentRequest, session: session, profile: profile)
+            : (currentRequest, nil)
         // Codex reads AGENTS.md itself; Claude runs with --safe-mode and gets it here.
         let projectInstructions: ProjectInstructionsOutcome = session.provider == .claude
             ? await projectInstructionsOutcome(for: session)
@@ -740,11 +759,13 @@ extension BridgeService {
                     message: "Loaded shared memory revision \(memoryContext.revision), with \(memoryContext.includedTurnCount) earlier turn(s) and \(memoryContext.includedProjectHandoffCount) project handoff entry(s)\(memoryContext.wasTruncated ? " (content truncated)" : "")."
                 ))
             }
+            recordAttachedImages(images.count, sessionID: sessionID)
             recordProjectInstructions(projectInstructions, session: session)
             let (processResult, parsedOutput) = try await adapter.runChanges(
                 provider: session.provider,
                 session: session,
                 prompt: providerPrompt,
+                images: imagePayloads,
                 executableURL: executable,
                 environment: environment,
                 cancellationRequestURL: store.cancellationRequestURL(for: sessionID),
@@ -789,7 +810,7 @@ extension BridgeService {
                     try sharedMemoryStore.appendTurn(
                         scope: memoryScope(for: session),
                         provider: session.provider,
-                        userText: trimmedPrompt,
+                        userText: Self.storedRequestText(trimmedPrompt, imageCount: images.count),
                         assistantText: output.text
                     )
                 } catch {

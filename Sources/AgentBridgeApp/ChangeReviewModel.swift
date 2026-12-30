@@ -112,6 +112,10 @@ final class ChangeReviewModel {
     let drafts = ReviewDraftModel()
     /// The CI results of each session's pull request.
     let checks = PullRequestChecksModel()
+    /// Updating each session's open pull request with newly verified changes.
+    let update = PullRequestUpdateModel()
+    /// Imports a GitHub issue into the "What should change?" text.
+    let issues = IssueImportModel()
     /// The session whose diff could not be loaded, until a load succeeds.
     private var changeDiffFailedSessionID: UUID?
 
@@ -201,6 +205,8 @@ final class ChangeReviewModel {
     func forget(sessionID: UUID) {
         drafts.forget(sessionID: sessionID)
         checks.forget(sessionID: sessionID)
+        update.forget(sessionID: sessionID)
+        issues.forget(sessionID: sessionID)
         valuesBySession[sessionID] = nil
         expansions[sessionID] = nil
         if restoreAllQuestion?.sessionID == sessionID { restoreAllQuestion = nil }
@@ -239,6 +245,8 @@ final class ChangeReviewModel {
         if pullRequestSessionID != app.selectedSessionID { isShowingPullRequestSheet = false }
         if restoreAllQuestion?.sessionID != app.selectedSessionID { restoreAllQuestion = nil }
         checks.selectedSessionDidChange()
+        update.selectedSessionDidChange()
+        issues.selectedSessionDidChange()
         if let sessionID = app.selectedSessionID { drafts.pickUpSavedDraft(for: sessionID) }
     }
 
@@ -922,6 +930,21 @@ final class ChangeReviewModel {
         }
     }
 
+    /// Lines that name the issues imported into this session's change request and
+    /// are not in the description yet. The user adds and edits them.
+    var pullRequestIssueLines: [String] {
+        guard let preview = pullRequestPreview, preview.pullRequestURL == nil, let sessionID = pullRequestSessionID else { return [] }
+        let remoteURL = preview.remotes.first { $0.name == pullRequestRemote }?.pushURL ?? ""
+        let present = Set(pullRequestBody.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) })
+        return drafts.draft(for: sessionID).importedIssues.map { $0.pullRequestLine(remoteURL: remoteURL) }.filter { !present.contains($0) }
+    }
+
+    func addPullRequestIssueLine(_ line: String) {
+        guard !isOpeningPullRequest, pullRequestIssueLines.contains(line) else { return }
+        let body = pullRequestBody
+        pullRequestBody = body.isEmpty ? line : body + (body.hasSuffix("\n\n") ? "" : body.hasSuffix("\n") ? "\n" : "\n\n") + line
+    }
+
     func openPullRequestInBrowser(_ text: String?) {
         guard let url = PullRequestPresentation.browserURL(text) else { return }
         NSWorkspace.shared.open(url)
@@ -939,5 +962,7 @@ final class ChangeReviewModel {
         owner = app
         drafts.attach { [weak app] in app?.service }
         checks.attach(to: app)
+        update.attach(to: app)
+        issues.attach(to: app)
     }
 }

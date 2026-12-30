@@ -85,6 +85,7 @@ extension BridgeService {
     public func runLocalChanges(
         sessionID: UUID,
         request: String,
+        images: [Data] = [],
         planID: UUID,
         reviewedDigest: String,
         filePaths: [String],
@@ -94,6 +95,7 @@ extension BridgeService {
     ) async throws -> LocalChangeRunResult {
         let trimmedRequest = request.trimmingCharacters(in: .whitespacesAndNewlines)
         try validateLocalChangeRequest(trimmedRequest)
+        let imagePayloads = try Self.imagePayloads(images)
         let lease = try await acquireProviderRunLease(for: sessionID, waitsForRunSlot: false, cancellation: cancellation)
         defer { withExtendedLifetime(lease) {} }
         var session = try loadSession(sessionID)
@@ -115,6 +117,7 @@ extension BridgeService {
             session: &session,
             plan: plan,
             prepared: prepared,
+            images: imagePayloads,
             settings: settings,
             failureTailBytes: 0,
             cancellation: cancellation,
@@ -275,9 +278,12 @@ extension BridgeService {
         }
         let sessionCandidates = Set(try await workspaceManager.localChangeCandidatePaths(for: session))
         let root = URL(fileURLWithPath: session.workspacePath, isDirectory: true)
+        // A file the request names with `@` is sent and may be changed, like a
+        // selected one; the preview lists it with them.
+        let referenced = Set(try await fileReferences(in: request, session: session)).subtracting(allPaths)
         var fileContents: [String: String] = [:]
         var sizes: [LocalChangeInputFileSize] = []
-        for path in filePaths {
+        for path in filePaths + referenced.sorted() {
             guard sessionCandidates.contains(path), LocalPatchWorkspace.isNormalizedRelativePath(path) else {
                 throw LocalPatchApplicationError.rejectedPaths([path])
             }
@@ -309,7 +315,8 @@ extension BridgeService {
         let sortedSizes = sizes.sorted { $0.path < $1.path }
         let estimatedOutput = LocalChangeInputPreview.estimatedOutputBytes(files: sortedSizes, newFilePaths: newFilePaths)
         var batchPlan = LocalChangeBatchPlanner.Plan(batches: [], tooLargeAlone: [])
-        if prompt.utf8.count > budget || estimatedOutput > outputBudget {
+        // Every group would carry the named files again, so none is suggested then.
+        if referenced.isEmpty, prompt.utf8.count > budget || estimatedOutput > outputBudget {
             batchPlan = try Self.localChangeBatchPlan(
                 fileContents: fileContents,
                 sizes: sortedSizes,
@@ -376,6 +383,7 @@ extension BridgeService {
         session: inout SessionRecord,
         plan: ChangePlan,
         prepared: PreparedLocalChangeInput,
+        images: [ChatImagePayload] = [],
         settings: LocalModelSettings,
         failureTailBytes: Int,
         cancellation: CancellationFlag,
@@ -409,9 +417,11 @@ extension BridgeService {
                 outputBytes: 0,
                 detail: "new_file_count=\(prepared.newFilePaths.count); failure_tail_bytes=\(failureTailBytes); budget_bytes=\(prepared.preview.budgetBytes)"
             )
+            recordAttachedImages(images.count, sessionID: session.id)
             let response = try await localModelClient.generate(
                 settings: settings,
                 prompt: prepared.prompt,
+                images: images,
                 cancellationRequestURL: store.cancellationRequestURL(for: session.id),
                 cancellation: cancellation,
                 maximumOutputBytes: LocalPatchResponseParser.maximumResponseBytes,
@@ -670,7 +680,7 @@ extension BridgeService {
         """
     }
 
-    private static func compactJSON(_ value: Any) throws -> String {
+    static func compactJSON(_ value: Any) throws -> String {
         let data = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed])
         guard let string = String(data: data, encoding: .utf8) else {
             throw AgentBridgeError.invalidInput("Could not prepare the Local model request as UTF-8 text.")
@@ -681,6 +691,7 @@ extension BridgeService {
     func draftLocalChangePlan(
         sessionID: UUID,
         request: String,
+        images: [ChatImagePayload],
         cancellation: CancellationFlag,
         onProgress: (@Sendable (String) -> Void)?
     ) async throws -> DraftedChangePlan {
@@ -714,9 +725,11 @@ extension BridgeService {
                 kind: "change_plan.draft_started",
                 message: "Started a Local plan draft using \(paths.count) workspace file path(s); prompt_bytes=\(prompt.utf8.count); budget_bytes=\(budget). Paths only; no file content, shared memory or model content is recorded."
             ))
+            recordAttachedImages(images.count, sessionID: sessionID)
             let response = try await localModelClient.generate(
                 settings: settings,
                 prompt: prompt,
+                images: images,
                 cancellationRequestURL: store.cancellationRequestURL(for: sessionID),
                 cancellation: cancellation,
                 maximumOutputBytes: LocalModelHelper.maximumJSONAnswerBytes,

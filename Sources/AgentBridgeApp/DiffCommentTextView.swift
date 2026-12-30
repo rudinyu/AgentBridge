@@ -140,38 +140,3 @@ final class CommentNSTextView: NSTextView {
         }
     }
 }
-
-/// Puts the caret at the end when a text field gets the keyboard with all its
-/// text selected, as it does as the window's default. The next key then adds to
-/// a long request instead of replacing it. A selection made later is kept.
-struct CaretAtEndOnFocus: ViewModifier {
-    @FocusState private var isFocused: Bool
-    @State private var anchor = DiffFocusTarget()
-
-    func body(content: Content) -> some View {
-        content
-            .focused($isFocused)
-            .background(WindowAnchor(target: anchor))
-            .onChange(of: isFocused, initial: true) { _, focused in
-                guard focused else { return }
-                DispatchQueue.main.async { [anchor] in
-                    guard let editor = anchor.view?.window?.firstResponder as? NSTextView, editor.isFieldEditor else { return }
-                    let length = (editor.string as NSString).length
-                    guard length > 0, editor.selectedRange() == NSRange(location: 0, length: length) else { return }
-                    editor.setSelectedRange(NSRange(location: length, length: 0))
-                }
-            }
-    }
-
-    private struct WindowAnchor: NSViewRepresentable {
-        let target: DiffFocusTarget
-
-        func makeNSView(context: Context) -> NSView {
-            let view = NSView()
-            target.view = view
-            return view
-        }
-
-        func updateNSView(_ view: NSView, context: Context) { target.view = view }
-    }
-}

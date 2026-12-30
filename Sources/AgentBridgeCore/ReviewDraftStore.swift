@@ -31,6 +31,9 @@ public struct ReviewDraft: Codable, Equatable, Sendable {
     public var insertedBlock: String?
     public var comments: [DiffReviewComment]
     public var editor: Editor?
+    /// The issues added to the change request, so a pull request can offer to
+    /// name them. Only which ones, not their text. Nil in older files.
+    public var importedIssues: [GitHubIssueReference]?
 
     public init(
         runRequest: String = "",
@@ -38,7 +41,8 @@ public struct ReviewDraft: Codable, Equatable, Sendable {
         requestText: String = "",
         insertedBlock: String? = nil,
         comments: [DiffReviewComment] = [],
-        editor: Editor? = nil
+        editor: Editor? = nil,
+        importedIssues: [GitHubIssueReference]? = nil
     ) {
         self.runRequest = runRequest
         self.runRequestIsHandoff = runRequestIsHandoff
@@ -46,10 +50,31 @@ public struct ReviewDraft: Codable, Equatable, Sendable {
         self.insertedBlock = insertedBlock
         self.comments = comments
         self.editor = editor
+        self.importedIssues = importedIssues
+    }
+
+    /// An issue that is not valid is left out, so that it cannot cost the user the rest.
+    private struct SavedIssue: Decodable {
+        let reference: GitHubIssueReference?
+        init(from decoder: Decoder) { reference = try? GitHubIssueReference(from: decoder) }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        runRequest = try container.decode(String.self, forKey: .runRequest)
+        runRequestIsHandoff = try container.decode(Bool.self, forKey: .runRequestIsHandoff)
+        requestText = try container.decode(String.self, forKey: .requestText)
+        insertedBlock = try container.decodeIfPresent(String.self, forKey: .insertedBlock)
+        comments = try container.decode([DiffReviewComment].self, forKey: .comments)
+        editor = try container.decodeIfPresent(Editor.self, forKey: .editor)
+        importedIssues = try container.decodeIfPresent([SavedIssue].self, forKey: .importedIssues)?.compactMap(\.reference)
     }
 
     /// Nothing the user would miss: an inserted block is only a note about the text.
-    public var isEmpty: Bool { runRequest.isEmpty && requestText.isEmpty && comments.isEmpty && editor == nil }
+    /// Imported issues outlast the request text, which is cleared long before the pull request.
+    public var isEmpty: Bool {
+        runRequest.isEmpty && requestText.isEmpty && comments.isEmpty && editor == nil && importedIssues?.isEmpty != false
+    }
 }
 
 /// A saved draft and the revision it was read at.

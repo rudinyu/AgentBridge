@@ -146,7 +146,8 @@ extension BridgeService {
             extensionIDs: [],
             expectedExtensionFingerprint: plannerInvocation.fingerprint,
             allowBoundProfileWithoutGlobalSelection: true,
-            allowSharedMemoryForRun: false
+            allowSharedMemoryForRun: false,
+            resolvesFileReferences: false
         )
         guard !planningCancellation.isCancelled else { throw AutonomousOrchestrationError.timedOut }
         let generated = try AutonomousPlannerParser.parse(plannerOutput.text)
@@ -559,7 +560,8 @@ extension BridgeService {
                     allowBoundProfileWithoutGlobalSelection: true,
                     allowSharedMemoryForRun: false,
                     maximumMCPToolCallsPerServer: plan.limits.maxMCPToolCallsPerServer,
-                    waitsForRunSlot: true
+                    waitsForRunSlot: true,
+                    resolvesFileReferences: false
                 )
                 try self.checkAutonomousCancellation(runID: id, cancellation: cancellation)
                 try self.validateAutonomousPlanConfiguration(plan)
@@ -643,7 +645,8 @@ extension BridgeService {
                     allowBoundProfileWithoutGlobalSelection: true,
                     allowSharedMemoryForRun: false,
                     maximumMCPToolCallsPerServer: plan.limits.maxMCPToolCallsPerServer,
-                    waitsForRunSlot: true
+                    waitsForRunSlot: true,
+                    resolvesFileReferences: false
                 )
             } catch {
                 try? checkAutonomousCancellation(runID: id, cancellation: cancellation)
@@ -694,7 +697,8 @@ extension BridgeService {
                 allowBoundProfileWithoutGlobalSelection: true,
                 allowSharedMemoryForRun: false,
                 maximumMCPToolCallsPerServer: plan.limits.maxMCPToolCallsPerServer,
-                waitsForRunSlot: true
+                waitsForRunSlot: true,
+                resolvesFileReferences: false
             )
             try checkAutonomousCancellation(runID: id, cancellation: cancellation)
             let review = try AutonomousReviewParser.parse(reviewOutput.text, expectedDiffDigest: exactDiff.digest)

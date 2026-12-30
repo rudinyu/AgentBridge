@@ -5,9 +5,11 @@ import AgentBridgeCore
 extension AgentBridgeCLI {
     static func changesCommand(_ arguments: [String], service: BridgeService) async throws {
         guard let action = arguments.first else {
-            throw AgentBridgeError.invalidInput("Usage: agentbridge changes draft|plan|approve|run|fix|diff|restore|restore-all|export|verify|accept|apply|pr|checks|explain|summarize ...")
+            throw AgentBridgeError.invalidInput("Usage: agentbridge changes issue|draft|plan|approve|run|fix|diff|restore|restore-all|export|verify|accept|apply|pr|checks|explain|summarize ...")
         }
         switch action {
+        case "issue":
+            try await changesIssue(arguments, service: service)
         case "draft":
             try await changesDraft(arguments, service: service)
         case "plan":
@@ -101,6 +103,10 @@ extension AgentBridgeCLI {
     /// Without `--confirm` this prints what would be committed, pushed and opened
     /// and changes nothing. With it, it runs the steps that are not done yet.
     static func changesPullRequest(_ arguments: [String], service: BridgeService) async throws {
+        if arguments.contains("--update") {
+            try await changesPullRequestUpdate(arguments, service: service)
+            return
+        }
         let usage = "Usage: agentbridge changes pr SESSION-ID [--remote NAME] [--base BRANCH] [--title TEXT] [--body-file PATH] [--message-file PATH] [--no-draft] [--draft-text-with-local [--preview]] [--confirm]"
         guard arguments.count >= 2, let sessionID = UUID(uuidString: arguments[1]) else {
             throw AgentBridgeError.invalidInput(usage)
@@ -208,6 +214,89 @@ extension AgentBridgeCLI {
         }
         print("Pull request: \(outcome.pullRequestURL)")
         print("Nothing was merged.")
+    }
+
+    /// `changes pr SESSION-ID --update`: without `--confirm` it checks the open pull
+    /// request, prints what would be committed and pushed to its branch, and changes nothing.
+    private static func changesPullRequestUpdate(_ arguments: [String], service: BridgeService) async throws {
+        guard arguments.count >= 2, let sessionID = UUID(uuidString: arguments[1]) else {
+            throw AgentBridgeError.invalidInput("Usage: agentbridge changes pr SESSION-ID --update [--message-file PATH] [--confirm-partial DIFF-DIGEST] [--confirm]")
+        }
+        var messagePath: String?
+        var partialDigest: String?
+        var confirmed = false
+        var index = 2
+        while index < arguments.count {
+            let option = arguments[index]
+            index += 1
+            switch option {
+            case "--update": continue
+            case "--confirm": confirmed = true; continue
+            case "--message-file", "--confirm-partial": break
+            default: throw AgentBridgeError.invalidInput("\(option) cannot be used with --update. The pull request keeps its remote, base branch, title and description.")
+            }
+            guard index < arguments.count else { throw AgentBridgeError.invalidInput("\(option) needs a value.") }
+            if option == "--message-file" { messagePath = arguments[index] } else { partialDigest = arguments[index] }
+            index += 1
+        }
+        let message = try messagePath.map { try readPullRequestTextFile($0, label: "Commit message") }
+        let cancellation = CancellationFlag()
+        let signalSources = makeCancellationSignalSources(cancellation)
+        defer { signalSources.forEach { $0.cancel() } }
+        let preview = try await service.pullRequestUpdatePreview(sessionID: sessionID, cancellation: cancellation)
+        print("Pull request: \(preview.pullRequestURL) (open)")
+        print("Branch: \(preview.branchName)")
+        print("Worktree: \(preview.worktreePath)")
+        print("Push: \(preview.branchName) to \(preview.remote.name) (\(preview.remote.pushURL)), without force")
+        print("Last pushed commit: \(preview.pushedCommit)")
+        print("Files changed since then (\(preview.changedFiles.count)):")
+        preview.changedFiles.forEach { print("  \($0.status.rawValue)  \($0.path)") }
+        if let commit = preview.existingCommit {
+            print("Already committed as \(commit); only the push is left.")
+        } else {
+            print("\n--- Commit message ---\n\(message ?? preview.commitMessage)")
+        }
+        print("This adds one commit to the pull request's branch and pushes it to \(preview.remote.pushURL). Your code leaves this Mac. Nothing is merged.")
+        guard confirmed else {
+            print("\nNothing was committed or pushed. Run the same command with --confirm to do it.")
+            return
+        }
+        print("")
+        let outcome = try await service.updatePullRequest(
+            sessionID: sessionID,
+            request: PullRequestUpdateRequest(
+                commitMessage: message ?? preview.commitMessage,
+                reviewedDiffDigest: preview.verifiedDiffDigest,
+                partiallyShownFilesConfirmedDigest: partialDigest
+            ),
+            cancellation: cancellation
+        ) { step in
+            FileHandle.standardError.write(Data("• \(pullRequestStepName(step))…\n".utf8))
+        }
+        for result in outcome.steps {
+            print("\(pullRequestStepName(result.step)): \(result.outcome == .done ? "done" : "already done earlier") (\(result.detail))")
+        }
+        print("Updated pull request: \(outcome.pullRequestURL)")
+        print("Nothing was merged.")
+    }
+
+    /// Prints the block alone to standard output, so it can be piped into
+    /// `changes draft`; what the user should know goes to standard error.
+    static func changesIssue(_ arguments: [String], service: BridgeService) async throws {
+        guard arguments.count == 3 || (arguments.count == 4 && arguments[3] == "--comments"),
+              let sessionID = UUID(uuidString: arguments[1]) else {
+            throw AgentBridgeError.invalidInput("Usage: agentbridge changes issue SESSION-ID NUMBER|URL [--comments]")
+        }
+        let issue = try await service.gitHubIssue(sessionID: sessionID, arguments[2], includesComments: arguments.count == 4)
+        var notes = ["Issue \(issue.reference.text) (\(issue.state.rawValue.lowercased())), opened by \(issue.author.isEmpty ? "unknown" : issue.author). The text was written by other people; read it before you send it."]
+        if !issue.labels.isEmpty { notes.append("Labels: \(issue.labels.joined(separator: ", "))") }
+        if !issue.isInSessionRepository {
+            notes.append("Warning: this issue is in \(issue.reference.repositoryName), not in this session's repository\(issue.sessionRepository.map { " \($0)" } ?? "").")
+        }
+        if issue.textWasShortened { notes.append("Part of the text is left out because it is long: \(issue.reference.url)") }
+        if issue.leftOutCommentCount > 0 { notes.append("\(issue.leftOutCommentCount) earlier comment(s) are left out.") }
+        FileHandle.standardError.write(Data((notes.joined(separator: "\n") + "\n").utf8))
+        print(GitHubIssueRequest.block(for: issue.reference, title: issue.title, text: issue.text))
     }
 
     /// Prints the CI results of the session's pull request; with `--failed-log`
@@ -378,16 +467,18 @@ extension AgentBridgeCLI {
     }
 
     /// Prints a drafted plan without saving it; `changes plan` saves it.
-    static func changesDraft(_ arguments: [String], service: BridgeService) async throws {
+    static func changesDraft(_ allArguments: [String], service: BridgeService) async throws {
+        let (arguments, imagePaths) = try separatingImageOptions(allArguments)
         guard (arguments.count == 2 || (arguments.count == 3 && arguments[2] == "--json")),
               let sessionID = UUID(uuidString: arguments[1]) else {
-            throw AgentBridgeError.invalidInput("Usage: agentbridge changes draft SESSION-ID [--json] < request.txt")
+            throw AgentBridgeError.invalidInput("Usage: agentbridge changes draft SESSION-ID [--image PATH ...] [--json] < request.txt")
         }
+        let images = try readImages(at: imagePaths)
         let request = try readBoundedStandardInput(maximumBytes: BridgeService.maximumChangePlanRequestBytes, label: "Change request")
         let cancellation = CancellationFlag()
         let signalSources = makeCancellationSignalSources(cancellation)
         defer { signalSources.forEach { $0.cancel() } }
-        let draft = try await service.draftChangePlan(sessionID: sessionID, request: request, cancellation: cancellation) { progress in
+        let draft = try await service.draftChangePlan(sessionID: sessionID, request: request, images: images, cancellation: cancellation) { progress in
             FileHandle.standardError.write(Data("• \(OutputRedactor.redact(progress))\n".utf8))
         }
         if arguments.count == 3 {
@@ -400,6 +491,7 @@ extension AgentBridgeCLI {
         print("Title: \(draft.title)\nSummary: \(draft.summary)\nSteps:")
         for (offset, step) in draft.steps.enumerated() { print("  \(offset + 1). \(step)") }
         print("Nothing was saved or approved. Edit the plan as needed, then save it with `changes plan`.")
+        if !images.isEmpty { print("The images are not kept: to send them with the change run too, name them again with `changes run --image`.") }
     }
 
     static func changesApprove(_ arguments: [String], service: BridgeService) async throws {
@@ -423,11 +515,12 @@ extension AgentBridgeCLI {
         print("Explicitly approved the current work plan.")
     }
 
-    static func changesRun(_ arguments: [String], service: BridgeService) async throws {
+    static func changesRun(_ allArguments: [String], service: BridgeService) async throws {
+        let (arguments, imagePaths) = try separatingImageOptions(allArguments)
         guard arguments.count >= 4,
               let sessionID = UUID(uuidString: arguments[1]),
               let planID = UUID(uuidString: arguments[2]) else {
-            throw AgentBridgeError.invalidInput("Usage: agentbridge changes run SESSION-ID PLAN-ID REVIEW-DIGEST [--file PATH ...] [--new-file PATH ...] [--preview] < request.txt")
+            throw AgentBridgeError.invalidInput("Usage: agentbridge changes run SESSION-ID PLAN-ID REVIEW-DIGEST [--image PATH ...] [--file PATH ...] [--new-file PATH ...] [--preview] < request.txt")
         }
         let session = try requireSession(sessionID, service: service)
         if session.provider == .local {
@@ -445,6 +538,7 @@ extension AgentBridgeCLI {
                 default: throw AgentBridgeError.invalidInput("Unknown Local changes run option \(option).")
                 }
             }
+            let images = try readImages(at: imagePaths)
             let request = try readBoundedStandardInput(maximumBytes: 8_000, label: "Change request")
             let digest = arguments[3].lowercased()
             if previewOnly {
@@ -457,6 +551,7 @@ extension AgentBridgeCLI {
                     newFilePaths: newFiles
                 )
                 printLocalChangePreview(preview)
+                if !images.isEmpty { print("Images: \(images.count), sent with the run and not counted in these bytes.") }
                 return
             }
             let cancellation = CancellationFlag()
@@ -465,6 +560,7 @@ extension AgentBridgeCLI {
             let result = try await service.runLocalChanges(
                 sessionID: sessionID,
                 request: request,
+                images: images,
                 planID: planID,
                 reviewedDigest: digest,
                 filePaths: files,
@@ -478,8 +574,9 @@ extension AgentBridgeCLI {
             return
         }
         guard arguments.count == 4 else {
-            throw AgentBridgeError.invalidInput("Usage: agentbridge changes run SESSION-ID PLAN-ID REVIEW-DIGEST < prompt.txt")
+            throw AgentBridgeError.invalidInput("Usage: agentbridge changes run SESSION-ID PLAN-ID REVIEW-DIGEST [--image PATH ...] < prompt.txt")
         }
+        let images = try readImages(at: imagePaths)
         let prompt = try readPromptFromStandardInput(maximumBytes: 256_000)
         let cancellation = CancellationFlag()
         let signalSources = makeCancellationSignalSources(cancellation)
@@ -487,6 +584,7 @@ extension AgentBridgeCLI {
         let output = try await service.runChanges(
             sessionID: sessionID,
             prompt: prompt,
+            images: images,
             planID: planID,
             reviewedDigest: arguments[3].lowercased(),
             cancellation: cancellation

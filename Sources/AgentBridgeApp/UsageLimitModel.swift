@@ -12,7 +12,8 @@ struct UsageLimitNotice: Equatable {
 }
 
 /// The latest usage-limit failure of each session and chat, in memory only. It
-/// tells the user and offers what they can do; it never switches or runs again.
+/// tells the user and offers what they can do; it never switches the provider, and
+/// only `continuations` runs again, once for each time the user asks.
 @MainActor
 @Observable
 final class UsageLimitModel {
@@ -23,8 +24,13 @@ final class UsageLimitModel {
     /// its runs, notices and alert are its own too.
     @ObservationIgnored var visibleTarget: WorkNotificationTarget?
     var reminders: UsageLimitReminders
+    /// Requests the user wants sent once more after the reset.
+    let continuations: UsageLimitContinuationModel
 
-    init(reminders: UsageLimitReminders) { self.reminders = reminders }
+    init(reminders: UsageLimitReminders, continuations: UsageLimitContinuationModel = UsageLimitContinuationModel()) {
+        self.reminders = reminders
+        self.continuations = continuations
+    }
 
     func notice(for session: SessionRecord) -> UsageLimitNotice? { notices[.session(session.id)] }
 
@@ -40,6 +46,7 @@ final class UsageLimitModel {
         guard let limit = (error as? AgentBridgeError)?.usageLimit else { return nil }
         let notice = UsageLimitNotice(limit: limit, profileID: profileID)
         notices[target] = notice
+        continuations.limitReached(by: profileID)
         reminders.forgetProblem(for: profileID)
         return notice
     }
@@ -52,11 +59,15 @@ final class UsageLimitModel {
         reminders.cancel(opening: target)
     }
 
-    /// Hides the notice. A reminder the user asked for stays.
-    func dismiss(_ target: WorkNotificationTarget) { notices[target] = nil }
+    /// Hides the notice. A reminder or a request to continue stays.
+    func dismiss(_ target: WorkNotificationTarget) {
+        notices[target] = nil
+        continuations.noticeDismissed(target)
+    }
 
     /// Drops what is held for a session or chat that was removed.
     func forget(_ target: WorkNotificationTarget) {
+        continuations.forget(target)
         notices[target] = nil
         reminders.cancel(opening: target)
     }

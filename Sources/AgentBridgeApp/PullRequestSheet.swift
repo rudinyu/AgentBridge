@@ -101,6 +101,7 @@ struct PullRequestSheet: View {
                     .frame(minHeight: 90, maxHeight: 160)
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
                     .disabled(changes.isOpeningPullRequest)
+                issueLines
                 localModelRewrite(preview)
                 Toggle("Draft pull request", isOn: Bindable(changes).pullRequestDraft)
                     .disabled(changes.isOpeningPullRequest)
@@ -119,6 +120,21 @@ struct PullRequestSheet: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// Offers to name an imported issue. The line links it and closes nothing.
+    @ViewBuilder
+    private var issueLines: some View {
+        let lines = changes.pullRequestIssueLines
+        if !lines.isEmpty {
+            ForEach(lines, id: \.self) { line in
+                Button(model.localizedFormat("Add “%@” to the description", line)) { changes.addPullRequestIssueLine(line) }
+                    .controlSize(.small)
+                    .disabled(changes.isOpeningPullRequest)
+            }
+            Text("The change request used this issue. The line links the pull request to it and does not close it.")
+                .font(.caption2).foregroundStyle(.secondary)
         }
     }
 
@@ -152,25 +168,10 @@ struct PullRequestSheet: View {
     }
 
     private func stepList(_ preview: PullRequestPreview) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(
-                PullRequestPresentation.stepStates(
-                    completed: preview.completedSteps,
-                    running: changes.pullRequestRunningStep,
-                    failed: changes.pullRequestFailedStep
-                ),
-                id: \.step
-            ) { item in
-                HStack(spacing: 6) {
-                    switch item.state {
-                    case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    case .running: ProgressView().controlSize(.small)
-                    case .failed: Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
-                    case .pending: Image(systemName: "circle").foregroundStyle(.secondary)
-                    }
-                    Text(model.localized(PullRequestPresentation.title(of: item.step))).font(.caption)
-                }
-            }
-        }
+        PullRequestStepList(model: model, states: PullRequestPresentation.stepStates(
+            completed: preview.completedSteps,
+            running: changes.pullRequestRunningStep,
+            failed: changes.pullRequestFailedStep
+        ))
     }
 }

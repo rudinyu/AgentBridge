@@ -24,7 +24,15 @@ final class SessionReviewDraft {
         case finishOpenComment
     }
 
+    /// The two texts a session can send, each with its own images.
+    enum Field { case run, plan }
+
     let sessionID: UUID
+
+    /// Images that go with `runRequest` and with `requestText`. Like a chat's
+    /// unsent images they are in memory only: they are not in `snapshot`.
+    private(set) var runImages: [PendingImageAttachment] = []
+    private(set) var requestImages: [PendingImageAttachment] = []
 
     /// The composer's message or the "Run request". Only the existing Send and
     /// Run buttons send it. Any edit counts as reviewing a handoff prompt.
@@ -41,6 +49,8 @@ final class SessionReviewDraft {
     var requestText = "" { didSet { if requestText != oldValue { textChanged() } } }
     fileprivate(set) var insertedBlock: String?
     fileprivate(set) var comments: [DiffReviewComment] = []
+    /// The GitHub issues added to the request, which a pull request can name.
+    fileprivate(set) var importedIssues: [GitHubIssueReference] = []
     /// The open comment editor without its text, so typing does not redraw what only needs its place.
     fileprivate(set) var editor: EditorTarget?
     var editorText = "" { didSet { if editorText != oldValue { changed() } } }
@@ -91,7 +101,8 @@ final class SessionReviewDraft {
             requestText: requestText,
             insertedBlock: insertedBlock,
             comments: comments,
-            editor: editor.map { ReviewDraft.Editor(commentID: $0.commentID, path: $0.path, lines: $0.lines, text: editorText) }
+            editor: editor.map { ReviewDraft.Editor(commentID: $0.commentID, path: $0.path, lines: $0.lines, text: editorText) },
+            importedIssues: importedIssues.isEmpty ? nil : importedIssues
         )
     }
 
@@ -106,6 +117,7 @@ final class SessionReviewDraft {
         comments = draft.comments
         editor = draft.editor.map { EditorTarget(commentID: $0.commentID, path: $0.path, lines: $0.lines) }
         editorText = draft.editor?.text ?? ""
+        importedIssues = draft.importedIssues ?? []
         revision = stored.revision
         savedGeneration = generation
     }
@@ -121,6 +133,36 @@ final class SessionReviewDraft {
         runRequest = text
         isUnreviewedHandoff = isHandoff
         changed()
+    }
+
+    func images(in field: Field) -> [PendingImageAttachment] {
+        switch field {
+        case .run: runImages
+        case .plan: requestImages
+        }
+    }
+
+    func addImages(_ images: [PendingImageAttachment], to field: Field) {
+        switch field {
+        case .run: runImages += images
+        case .plan: requestImages += images
+        }
+    }
+
+    func removeImages(_ ids: Set<UUID>, from field: Field) {
+        switch field {
+        case .run: runImages.removeAll { ids.contains($0.id) }
+        case .plan: requestImages.removeAll { ids.contains($0.id) }
+        }
+    }
+
+    /// Offers the images a plan was drafted from to its change run, where the
+    /// user sees them and can remove them. Returns false if some did not fit.
+    func carryImagesToRun(_ images: [PendingImageAttachment]) -> Bool {
+        let new = images.filter { !runImages.contains($0) }
+        let room = max(0, ChatImagePayload.maximumImagesPerTurn - runImages.count)
+        runImages += new.prefix(room)
+        return new.count <= room
     }
 
     /// Clears the text that was sent, unless the user changed it meanwhile.
@@ -526,6 +568,14 @@ final class ReviewDraftModel {
         guard new != draft.requestText else { return false }
         draft.requestText = new
         return true
+    }
+
+    /// Remembers which issue the request is about; its text is only in the request.
+    func noteImportedIssue(_ reference: GitHubIssueReference, sessionID: UUID) {
+        let draft = draft(for: sessionID)
+        guard !draft.importedIssues.contains(where: { $0.isSameIssue(as: reference) }) else { return }
+        draft.importedIssues.append(reference)
+        draft.changed()
     }
 
     /// Whether the request still holds comments as they were added before the

@@ -23,9 +23,11 @@ extension BridgeService {
     /// session lease, counts toward caps and token statistics, and is recorded on the
     /// task board and in the audit log. It never uses the change (write) arguments,
     /// shared memory or project handoffs, and it never touches the session's plan.
+    /// `images` go with this one request; the change run needs them again.
     public func draftChangePlan(
         sessionID: UUID,
         request: String,
+        images: [Data] = [],
         cancellation: CancellationFlag = CancellationFlag(),
         onProgress: (@Sendable (String) -> Void)? = nil
     ) async throws -> DraftedChangePlan {
@@ -36,9 +38,10 @@ extension BridgeService {
         guard trimmedRequest.utf8.count <= Self.maximumChangePlanRequestBytes, !trimmedRequest.contains("\0") else {
             throw AgentBridgeError.invalidInput("The change request must be text of up to 8,000 bytes.")
         }
+        let imagePayloads = try Self.imagePayloads(images)
         let initialSession = try loadSession(sessionID)
         if initialSession.provider == .local {
-            return try await draftLocalChangePlan(sessionID: sessionID, request: trimmedRequest, cancellation: cancellation, onProgress: onProgress)
+            return try await draftLocalChangePlan(sessionID: sessionID, request: trimmedRequest, images: imagePayloads, cancellation: cancellation, onProgress: onProgress)
         }
 
         let lease = try await acquireProviderRunLease(for: sessionID, waitsForRunSlot: false, cancellation: cancellation)
@@ -65,8 +68,9 @@ extension BridgeService {
         let projectInstructions: ProjectInstructionsOutcome = session.provider == .claude
             ? await projectInstructionsOutcome(for: session)
             : .none
+        let currentRequest = try await promptNamingFileReferences(trimmedRequest, session: session)
         let providerPrompt = Self.prependingProjectInstructions(
-            Self.changePlanDraftPrompt(request: trimmedRequest),
+            Self.changePlanDraftPrompt(request: currentRequest),
             withProjectInstructions: projectInstructions
         )
         guard providerPrompt.utf8.count <= 512_000 else {
@@ -88,6 +92,7 @@ extension BridgeService {
                 kind: "change_plan.draft_started",
                 message: "Started a read-only \(session.provider.rawValue) run to draft a change plan in the isolated workspace. The draft is not saved, approved or run, and shared memory is not used. Prompt content is not written to audit files."
             ))
+            recordAttachedImages(images.count, sessionID: sessionID)
             recordProjectInstructions(projectInstructions, session: session)
             // The read-only adapter path builds the same arguments as a read-only
             // session: the Codex read-only sandbox, or Claude with Read, Glob and Grep
@@ -97,6 +102,7 @@ extension BridgeService {
                 provider: session.provider,
                 session: session,
                 prompt: providerPrompt,
+                images: imagePayloads,
                 executableURL: executable,
                 environment: environment,
                 cancellationRequestURL: store.cancellationRequestURL(for: sessionID),

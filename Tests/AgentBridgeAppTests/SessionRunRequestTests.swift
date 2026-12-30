@@ -1,4 +1,5 @@
 import AgentBridgeCore
+import AppKit
 import Darwin
 import XCTest
 @testable import AgentBridgeApp
@@ -141,6 +142,119 @@ final class SessionRunRequestTests: XCTestCase {
             try await run(fixture, access, succeeds: false) {}
             XCTAssertEqual(fixture.text(a), "Try this", "\(access)")
         }
+    }
+
+    // MARK: Images
+
+    private func image() throws -> PendingImageAttachment {
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        return PendingImageAttachment(data: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])), thumbnail: NSImage())
+    }
+
+    func testImagesStayWithTheirSessionAndOutOfTheStoredDraft() async throws {
+        let fixture = try makeFixture()
+        let a = try await session(fixture), b = try await session(fixture, .isolatedChanges)
+        selectSession(a.id, in: fixture.model)
+        let picture = try image()
+        fixture.model.addProjectImages([picture], to: .run, sessionID: a.id)
+        fixture.drafts.draft(for: a.id).runRequest = "Look"
+        selectSession(b.id, in: fixture.model)
+        XCTAssertTrue(fixture.drafts.draft(for: b.id).runImages.isEmpty)
+        XCTAssertNil(fixture.model.projectPrompt(for: b.id))
+        fixture.model.addProjectImages([try image()], to: .plan, sessionID: b.id)
+        XCTAssertTrue(fixture.drafts.draft(for: b.id).runImages.isEmpty, "Each text has its own images.")
+        selectSession(a.id, in: fixture.model)
+        XCTAssertEqual(fixture.drafts.draft(for: a.id).runImages, [picture])
+
+        fixture.drafts.saveNowAndWait()
+        let store = try XCTUnwrap(fixture.model.service?.store)
+        let file = store.rootURL.appendingPathComponent("review-drafts/\(a.id.uuidString.lowercased()).json")
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains(picture.data.base64EncodedString().prefix(40)))
+
+        fixture.model.addProjectImages(try (0..<4).map { _ in try image() }, to: .run, sessionID: a.id)
+        XCTAssertEqual(fixture.drafts.draft(for: a.id).runImages.count, 4)
+        XCTAssertNotNil(fixture.model.errorMessage)
+        fixture.drafts.draft(for: a.id).removeImages([picture.id], from: .run)
+        XCTAssertFalse(fixture.drafts.draft(for: a.id).runImages.contains(picture))
+    }
+
+    func testAFailedRunKeepsImagesAndAFinishedOneClearsOnlyThoseItSent() async throws {
+        for access in [AccessMode.readOnly, .isolatedChanges] {
+            let fixture = try makeFixture()
+            let a = try await session(fixture, access), b = try await session(fixture)
+            selectSession(a.id, in: fixture.model)
+            let sent = try image(), added = try image(), other = try image()
+            let draft = fixture.drafts.draft(for: a.id)
+            draft.runRequest = "Match this"
+            fixture.model.addProjectImages([sent], to: .run, sessionID: a.id)
+            try await run(fixture, access, succeeds: false) {}
+            XCTAssertEqual(draft.runImages, [sent], "\(access)")
+
+            if access == .isolatedChanges {
+                // The diff loads again after a run, and holds the session meanwhile.
+                try await waitUntil { fixture.model.changeDiffLoadsInFlight.isEmpty }
+                let service = try XCTUnwrap(fixture.model.service), plan = try XCTUnwrap(fixture.model.selectedSession?.changePlan)
+                _ = try service.approveChangePlan(sessionID: a.id, planID: plan.id, reviewedDigest: plan.reviewDigest)
+                fixture.model.refresh()
+            }
+            fixture.model.errorMessage = nil
+            try await run(fixture, access, succeeds: true) {
+                fixture.model.addProjectImages([added], to: .run, sessionID: a.id)
+                selectSession(b.id, in: fixture.model)
+                fixture.model.addProjectImages([other], to: .run, sessionID: b.id)
+            }
+            XCTAssertEqual(draft.runImages, [added], "\(access)")
+            XCTAssertEqual(fixture.drafts.draft(for: b.id).runImages, [other], "\(access)")
+        }
+    }
+
+    func testImagesOfADraftedPlanAreOfferedToItsRunOnce() async throws {
+        let fixture = try makeFixture()
+        let a = try await session(fixture, .isolatedChanges)
+        let draft = fixture.drafts.draft(for: a.id)
+        let own = try (0..<3).map { _ in try image() }, planned = try (0..<2).map { _ in try image() }
+        draft.addImages(own, to: .run)
+        draft.addImages(planned, to: .plan)
+        XCTAssertFalse(draft.carryImagesToRun(draft.requestImages), "Only one more fits.")
+        XCTAssertEqual(draft.runImages, own + [planned[0]])
+        draft.removeImages(Set(own.map(\.id)), from: .run)
+        XCTAssertTrue(draft.carryImagesToRun(draft.requestImages))
+        XCTAssertEqual(draft.runImages, planned)
+        XCTAssertEqual(draft.requestImages, planned, "The plan request keeps them with its text.")
+    }
+
+    func testDraftingAPlanCarriesItsImagesToTheRunRequestOnlyWhenItSucceeds() async throws {
+        let fixture = try makeFixture()
+        let a = try await session(fixture, .isolatedChanges), b = try await session(fixture)
+        selectSession(a.id, in: fixture.model)
+        let picture = try image()
+        let draft = fixture.drafts.draft(for: a.id)
+        draft.requestText = "Match this"
+        fixture.model.addProjectImages([picture], to: .plan, sessionID: a.id)
+        // "answer" is not a plan, so this draft fails.
+        fixture.model.draftChangePlan()
+        try fixture.answer(succeeds: true)
+        try await waitUntil { !fixture.model.isRunning }
+        XCTAssertNotNil(fixture.model.errorMessage)
+        XCTAssertEqual(draft.requestImages, [picture])
+        XCTAssertTrue(draft.runImages.isEmpty)
+
+        let codex = try XCTUnwrap(fixture.model.service).store.rootURL.appendingPathComponent("codex")
+        let script = try String(contentsOf: codex, encoding: .utf8)
+        try Data(script.replacingOccurrences(
+            of: #""text":"answer""#, with: #""text":"{\"title\":\"T\",\"summary\":\"S\",\"steps\":[\"One\"]}""#
+        ).utf8).write(to: codex)
+        fixture.model.errorMessage = nil
+        fixture.model.draftChangePlan()
+        selectSession(b.id, in: fixture.model)
+        try await waitUntil { !fixture.model.isRunning }
+        XCTAssertNil(fixture.model.errorMessage)
+        XCTAssertEqual(draft.runImages, [picture])
+        XCTAssertTrue(fixture.drafts.draft(for: b.id).runImages.isEmpty)
+        XCTAssertNil(fixture.model.sessions.first { $0.id == a.id }?.lastChangeRunAt, "Nothing was run.")
     }
 
     // MARK: Storage

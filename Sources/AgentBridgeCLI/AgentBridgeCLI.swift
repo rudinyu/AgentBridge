@@ -19,10 +19,33 @@ enum AgentBridgeCLI {
         }
     }
 
+    /// Only `--check-updates` asks GitHub, once. An answer of any kind exits with 0.
+    static func versionCommand(_ arguments: [String], check: () async throws -> UpdateCheckResult = { try await UpdateChecker().check() }) async throws {
+        guard !arguments.isEmpty else { print("AgentBridge \(version)"); return }
+        guard arguments == ["--check-updates"] else {
+            throw AgentBridgeError.invalidInput("Usage: agentbridge version [--check-updates]")
+        }
+        print(updateReport(try await check()))
+    }
+
+    static func updateReport(_ result: UpdateCheckResult) -> String {
+        let release = result.release
+        switch result {
+        case .upToDate: return "AgentBridge \(version) is up to date."
+        case .aheadOfRelease: return "AgentBridge \(version) is newer than the latest release, \(release.version)."
+        case .newerVersion:
+            let notes = release.notes.isEmpty ? "" : "\n\n\(release.notes)"
+            return "AgentBridge \(release.version) is available; this is \(version). Nothing was downloaded.\n\(release.pageURL.absoluteString)\(notes)"
+        }
+    }
+
     static func dispatch(_ arguments: [String]) async throws {
         guard let command = arguments.first else { printHelp(); return }
         if ["help", "--help", "-h"].contains(command) { printHelp(); return }
-        if command == "version" || command == "--version" { print("AgentBridge \(version)"); return }
+        if command == "version" || command == "--version" {
+            try await versionCommand(Array(arguments.dropFirst()))
+            return
+        }
         if command == "mcp-proxy" || command == "mac-control-proxy" {
             try await internalMCPProxyCommand(Array(arguments.dropFirst()))
             return

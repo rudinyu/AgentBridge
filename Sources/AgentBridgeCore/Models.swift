@@ -365,6 +365,24 @@ public struct SessionRecord: Codable, Equatable, Identifiable, Sendable {
     public var pushedRemote: String?
     public var pushedAt: Date?
     public var pullRequestURL: String?
+    /// The digest of the verified diff that `appliedCommit` holds. Nil in records of
+    /// a commit made before it was kept.
+    public var appliedDiffDigest: String?
+    /// The commit the remote branch was last pushed to. Records from before pull
+    /// requests could be updated lack it; there it is `appliedCommit`.
+    public var pushedCommit: String?
+    /// The commit an update of the pull request is about to put on the branch. It is
+    /// saved before the apply worktree is touched, so that after a crash the commit
+    /// is recognized as AgentBridge's own and never made twice.
+    public var pendingUpdateCommit: String?
+
+    /// The commit the remote branch has as far as this record knows.
+    public var lastPushedCommit: String? { pushedRemote == nil ? nil : pushedCommit ?? appliedCommit }
+
+    /// An update of the pull request was started and its commit is not pushed yet.
+    public var hasUnfinishedPullRequestUpdate: Bool {
+        pullRequestURL != nil && (pendingUpdateCommit != nil || lastPushedCommit != appliedCommit)
+    }
 
     public init(
         id: UUID = UUID(),
