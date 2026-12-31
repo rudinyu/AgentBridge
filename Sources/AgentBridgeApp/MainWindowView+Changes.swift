@@ -101,8 +101,7 @@ extension MainWindowView {
                 sessionID: session.id,
                 field: .plan,
                 placeholder: model.localized("What should change?"),
-                // A long request scrolls, so that Draft plan stays in sight below it.
-                heights: 32...80,
+                heights: ConversationLayout.changeRequestHeights,
                 isLocked: model.changes.isDraftingSelectedPlan
             )
             // A new field per session, so an unfinished input-method
@@ -157,7 +156,7 @@ extension MainWindowView {
                 sessionID: session.id,
                 field: .run,
                 placeholder: model.localized("Describe the change to run (type @ to name a project file)"),
-                heights: 70...120,
+                heights: ConversationLayout.runRequestHeights,
                 isLocked: false
             )
             .id(session.id)
