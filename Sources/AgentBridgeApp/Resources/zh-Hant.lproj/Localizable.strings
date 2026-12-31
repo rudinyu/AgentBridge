@@ -2505,4 +2505,5 @@
 "This preview uses the detected loaded context of %@ tokens." = "此預覽使用偵測到的 %@ token 載入上下文。";
 "This Local server loaded the model with %@ tokens of context. Requests are refused if the configured window is larger; lower it, or reload the model with a longer context." = "本機伺服器以 %@ token 上下文載入模型。設定值較大時會拒絕要求；請調低設定，或以更長的上下文重新載入模型。";
 "OpenAI-compatible servers keep the context they loaded. A reported loaded value is used for the suggestion and context preview; reload the model with a longer context to increase it." = "OpenAI 相容伺服器會沿用載入模型時的上下文。若伺服器有回報載入值，建議值與上下文預覽都會採用；如需增加，請以更長上下文重新載入模型。";
+"The local server loaded the model with a context length of %@ tokens, below the configured %@ tokens. Lower the Local context window to %@ tokens or less, or reload the model with a longer context length." = "本機伺服器以 %@ tokens 的上下文長度載入模型，小於設定的 %@ tokens。請把 Local 上下文視窗調低到 %@ tokens 以下，或以更長的上下文重新載入模型。";
 "The selected reasoning effort is not supported by the local server's chat template. Available server-reported levels: %@. Choose Server default or a server-reported level." = "所選推理強度不受本機伺服器的對話範本支援。伺服器回報的可用推理強度：%@。請選擇伺服器預設或伺服器回報的其中一種強度。";

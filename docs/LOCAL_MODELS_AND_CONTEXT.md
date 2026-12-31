@@ -41,11 +41,18 @@ Each model supports a maximum context, and the server may load it with less. **D
 
 - **Ollama** reports the model's maximum through `/api/show` and, for a running model, the loaded context through `/api/ps`. Ollama uses the context window AgentBridge sends with every request (`num_ctx`), so the suggestion is the model's maximum, held to what this Mac's memory can carry: 8,192 tokens under 12 GB, 16,384 under 24 GB, 32,768 under 48 GB and 65,536 above that.
 - **LM Studio** reports both through its REST API (`/api/v1/models` in LM Studio 0.4 and later; `/api/v0/models/{id}` in 0.3.6 and later gives the maximum only). An OpenAI-compatible server keeps the context it loaded the model with and ignores what a request asks for, so the suggestion is that loaded context. To use more, reload the model in LM Studio with a longer context length.
+- **llama.cpp** reports the context it loaded the model with through `/props`, so the suggestion is that context. To use more, restart its server with a longer context.
 - Other OpenAI-compatible servers report nothing; set the context window yourself.
 
 **Use N tokens** fills the suggestion into the form, lowering the output reserve to a quarter of the window if it would otherwise leave no room for input; nothing is used until you save. `agentbridge local context --apply` saves it. Suggestions stay within the App's 1,024–131,072 token range.
 
-Before each OpenAI-compatible run, AgentBridge also asks LM Studio's `/api/v1/models` for the loaded context. When the configured context window is larger than the context LM Studio loaded the model with, the run is refused before anything is sent, and the message gives both numbers. A server without that API costs one extra request per run and is not checked.
+Before each OpenAI-compatible run, AgentBridge also asks for the loaded context, through LM Studio's `/api/v1/models` and llama.cpp's `/props`. When the configured context window is larger than the context the server loaded the model with, the run is refused before anything is sent, and the message gives both numbers. A server with neither API gets two extra requests per run and is not checked.
+
+A context preview uses the smaller of the configured and loaded windows when the server reported the loaded one: in the App, from the last **Detect context size**; in the CLI, asked for each preview. When the configured window is the larger one, the run is still refused until you lower it.
+
+### Reasoning effort
+
+For the OpenAI-compatible backend, **Reasoning effort** in the Local model settings, or `agentbridge local configure ... --reasoning-effort default|LEVEL`, sends `reasoning_effort` with each chat request. **Server default** sends nothing. After **Detect context size**, the choices are the levels llama.cpp reports for the model's chat template, and before each run a level outside that list is refused before anything is sent. When the server reports no levels, the common choices and a custom level are sent without a check, and the server may ignore or reject them. Ollama is sent nothing.
 
 ### Keeping the model loaded
 
