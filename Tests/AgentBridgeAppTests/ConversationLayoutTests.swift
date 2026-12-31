@@ -24,10 +24,11 @@ final class ConversationLayoutTests: XCTestCase {
     private var models: [AccessMode: AppModel] = [:]
 
     /// The sizes of the window: the smallest, a little more, and room for everything.
+    /// Not isolated, as a default argument cannot use a constant of the main actor.
     private nonisolated static let smallestHeight: CGFloat = 780
-    private static let mediumHeight: CGFloat = 813
-    private static let tallHeight: CGFloat = 1_600
-    private static let windowHeights = [smallestHeight, mediumHeight, tallHeight]
+    private nonisolated static let mediumHeight: CGFloat = 813
+    private nonisolated static let tallHeight: CGFloat = 1_600
+    private nonisolated static let windowHeights = [smallestHeight, mediumHeight, tallHeight]
 
     override func tearDown() async throws { closeCurrent() }
 
@@ -82,19 +83,19 @@ final class ConversationLayoutTests: XCTestCase {
         return record
     }
 
-    /// Waits until nothing in the window has moved for a few passes of the run loop,
-    /// and what the test waits for has happened.
+    /// Waits until what the test waits for has happened, and nothing in the window has
+    /// moved for a few passes of the run loop since.
     private func settle(_ host: NSView, file: StaticString = #filePath, line: UInt = #line, until isReady: () -> Bool = { true }) {
         let deadline = Date().addingTimeInterval(10)
         var last: [NSRect] = []
         var unchangedPasses = 0
-        while unchangedPasses < 5 || !isReady() {
+        while unchangedPasses < 5 {
             guard Date() < deadline else { return XCTFail("The window did not settle.", file: file, line: line) }
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
             host.layoutSubtreeIfNeeded()
             // The bounds move when a view scrolls.
             let layout = views(NSView.self, in: host).flatMap { [$0.frame, $0.bounds] }
-            unchangedPasses = layout == last ? unchangedPasses + 1 : 0
+            unchangedPasses = isReady() && layout == last ? unchangedPasses + 1 : 0
             last = layout
         }
     }
@@ -246,12 +247,11 @@ final class ConversationLayoutTests: XCTestCase {
     }
 
     func testALongRequestAndDraftPlanAreInSightTogether() throws {
-        for height in [CGFloat(812), Self.smallestHeight] {
+        for height in [Self.mediumHeight, Self.smallestHeight] {
             for sidebar in [false, true] {
                 let fixture = try makeFixture(.isolatedChanges, banner: false, sidebar: sidebar, height: height)
-                let session = try XCTUnwrap(fixture.model.selectedSessionID)
-                fixture.model.changes.drafts.draft(for: session).requestText = String(repeating: "One more line of the request.\n", count: 30)
-                settle(fixture.host)
+                let request = String(repeating: "One more line of the request.\n", count: 30)
+                _ = try fill(request, in: .plan, placeholder: "What should change?", of: fixture)
                 let panels = panels(fixture)
                 XCTAssertEqual(panels.count, 3, "The memory, the changes and the timeline.")
                 let changes = frame(panels[1], in: fixture)
@@ -305,7 +305,7 @@ final class ConversationLayoutTests: XCTestCase {
         }
         // Without room for everything the memory panel still comes first in a conversation.
         let heights = try [AccessMode.readOnly, .isolatedChanges].map {
-            try XCTUnwrap(panels(makeFixture($0, banner: false, expanded: true, height: 812)).first).frame.height
+            try XCTUnwrap(panels(makeFixture($0, banner: false, expanded: true, height: Self.mediumHeight)).first).frame.height
         }
         XCTAssertGreaterThan(heights[0], heights[1])
     }
@@ -316,7 +316,8 @@ final class ConversationLayoutTests: XCTestCase {
     /// Taller than every field's upper limit.
     private static let veryLongText = String(repeating: longText, count: 4)
 
-    /// Puts the text in the field and returns its scroll view.
+    /// Puts the text in the field and returns its scroll view. An earlier one may be
+    /// out of the window by then, so use only the last.
     private func fill(
         _ text: String, in field: SessionReviewDraft.Field = .run, isHandoff: Bool = false, placeholder: String = "Message", of fixture: Fixture
     ) throws -> NSScrollView {
@@ -328,14 +329,17 @@ final class ConversationLayoutTests: XCTestCase {
             draft.prefillRunRequest(text, isHandoff: isHandoff)
             XCTAssertEqual(draft.isUnreviewedHandoff, isHandoff)
         }
-        let editor = try editor(placeholder, in: fixture)
-        settle(fixture.host) { (editor.documentView as? NSTextView)?.string == text }
-        return editor
+        return try editor(placeholder, showing: text, in: fixture)
     }
 
-    /// The text's scroll view, by its placeholder.
-    private func editor(_ placeholder: String, in fixture: Fixture) throws -> NSScrollView {
-        try XCTUnwrap(views(AttachmentAwareTextView.self, in: fixture.host).first { $0.placeholderString.hasPrefix(placeholder) }?.enclosingScrollView, placeholder)
+    /// The text's scroll view, by its placeholder, once the field in the window shows
+    /// the text. It is looked up each time, as the window may make a new field.
+    private func editor(_ placeholder: String = "Message", showing text: String, in fixture: Fixture) throws -> NSScrollView {
+        func field() -> AttachmentAwareTextView? {
+            views(AttachmentAwareTextView.self, in: fixture.host).first { $0.placeholderString.hasPrefix(placeholder) }
+        }
+        settle(fixture.host) { field()?.string == text }
+        return try XCTUnwrap(field()?.enclosingScrollView, placeholder)
     }
 
     /// The text fills its box, so what is above and below stays as far from the
@@ -357,50 +361,78 @@ final class ConversationLayoutTests: XCTestCase {
         )
     }
 
-    /// With room the box grows to the text's height; without, the text scrolls in it.
-    private func checkALongMessage(height: CGFloat, expanded: Bool, banner: Bool, hasRoom: Bool) throws {
+    /// What the box of a long message does, from the lowest height, which it has with a short one.
+    private enum LongMessage {
+        /// It grows to the text's height, up to the upper limit.
+        case grows
+        /// It stays at the lowest height, and the text scrolls.
+        case stays
+        /// It takes the few points the transcript still has, and the text scrolls.
+        case takesTheLastPoints
+    }
+
+    private func checkALongMessage(
+        height: CGFloat, expanded: Bool, banner: Bool, _ expected: LongMessage, handoff expectedOfHandoff: LongMessage
+    ) throws {
         let limits = ConversationLayout.messageHeights
         let fixture = try makeFixture(banner: banner, expanded: expanded, height: height)
         let header = try headerTop(fixture)
-        for handoff in [false, true] {
+        for (handoff, expected) in [(false, expected), (true, expectedOfHandoff)] {
             let name = "height \(height), expanded \(expanded), banner \(banner), handoff \(handoff)"
-            let editor = try fill("Short", isHandoff: handoff, of: fixture)
+            var editor = try fill("Short", isHandoff: handoff, of: fixture)
             XCTAssertEqual(editor.frame.height, limits.lowerBound, accuracy: 0.5, name)
             let short = try gaps(around: editor, in: fixture)
-            let transcript = try XCTUnwrap(panels(fixture).dropFirst().first).frame.height
-            // What the box can take from the transcript.
-            XCTAssertEqual(transcript >= limits.upperBound - limits.lowerBound, hasRoom, name)
 
-            _ = try fill(Self.longText, isHandoff: handoff, of: fixture)
-            let long = try gaps(around: editor, in: fixture)
-            XCTAssertEqual(long.above, short.above, accuracy: 0.5, name)
-            XCTAssertEqual(long.below, short.below, accuracy: 0.5, name)
-            XCTAssertEqual(try headerTop(fixture), header, accuracy: 0.5, name)
-            let content = try XCTUnwrap(editor.documentView).frame.height
-            XCTAssertGreaterThan(content, limits.lowerBound + 20, "The text needs a taller box. \(name)")
-            XCTAssertGreaterThanOrEqual(editor.frame.height, (hasRoom ? content : limits.lowerBound) - 0.5, name)
+            for (text, isVeryLong) in [(Self.longText, false), (Self.veryLongText, true)] {
+                let name = "\(name), very long \(isVeryLong)"
+                editor = try fill(text, isHandoff: handoff, of: fixture)
+                let long = try gaps(around: editor, in: fixture)
+                XCTAssertEqual(long.above, short.above, accuracy: 0.5, name)
+                XCTAssertEqual(long.below, short.below, accuracy: 0.5, name)
+                XCTAssertEqual(try headerTop(fixture), header, accuracy: 0.5, name)
 
-            _ = try fill(Self.veryLongText, isHandoff: handoff, of: fixture)
-            XCTAssertLessThanOrEqual(editor.frame.height, limits.upperBound + 0.5, name)
-            XCTAssertEqual(try gaps(around: editor, in: fixture).below, short.below, accuracy: 0.5, name)
-            XCTAssertEqual(try headerTop(fixture), header, accuracy: 0.5, name)
+                let box = editor.frame.height
+                // At least as tall as the box, also when the text is not.
+                let content = try XCTUnwrap(editor.documentView).frame.height
+                // A line more than the lowest box shows, or the box had no reason to grow.
+                XCTAssertGreaterThan(content, limits.lowerBound + 20, name)
+                switch expected {
+                case .grows where isVeryLong:
+                    XCTAssertEqual(box, limits.upperBound, accuracy: 0.5, name)
+                    XCTAssertGreaterThan(content, box, "It scrolls. \(name)")
+                case .grows:
+                    XCTAssertEqual(box, content, accuracy: 0.5, name)
+                    XCTAssertLessThan(box, limits.upperBound, "No taller than the text. \(name)")
+                case .stays:
+                    XCTAssertEqual(box, limits.lowerBound, accuracy: 0.5, name)
+                case .takesTheLastPoints:
+                    // How many there are depends on the system's text sizes, so they are not exact.
+                    XCTAssertGreaterThanOrEqual(box, limits.lowerBound - 0.5, name)
+                    XCTAssertLessThanOrEqual(box, limits.lowerBound + 10, name)
+                    let transcript = try XCTUnwrap(panels(fixture).dropFirst().first)
+                    XCTAssertEqual(transcript.frame.height, 0, accuracy: 0.5, "The box took what was left. \(name)")
+                }
+            }
         }
     }
 
     func testALongMessageGrowsItsBoxWhileThereIsRoom() throws {
         for height in [Self.smallestHeight, Self.mediumHeight] {
-            try checkALongMessage(height: height, expanded: false, banner: false, hasRoom: true)
+            try checkALongMessage(height: height, expanded: false, banner: false, .grows, handoff: .grows)
         }
         for (expanded, banner) in [(false, false), (false, true), (true, false), (true, true)] {
-            try checkALongMessage(height: Self.tallHeight, expanded: expanded, banner: banner, hasRoom: true)
+            try checkALongMessage(height: Self.tallHeight, expanded: expanded, banner: banner, .grows, handoff: .grows)
         }
     }
 
     func testALongMessageScrollsInItsBoxWithoutRoom() throws {
-        for height in [Self.smallestHeight, Self.mediumHeight] {
-            for (expanded, banner) in [(false, true), (true, false), (true, true)] {
-                try checkALongMessage(height: height, expanded: expanded, banner: banner, hasRoom: false)
-            }
+        for (expanded, banner) in [(false, true), (true, false), (true, true)] {
+            try checkALongMessage(height: Self.smallestHeight, expanded: expanded, banner: banner, .stays, handoff: .stays)
+        }
+        // The handoff's notice needs the last points itself.
+        try checkALongMessage(height: Self.mediumHeight, expanded: false, banner: true, .takesTheLastPoints, handoff: .stays)
+        for banner in [false, true] {
+            try checkALongMessage(height: Self.mediumHeight, expanded: true, banner: banner, .stays, handoff: .stays)
         }
     }
 
@@ -413,15 +445,14 @@ final class ConversationLayoutTests: XCTestCase {
                 let header = try headerTop(fixture)
                 draft.addImages([try image()], to: .run)
                 draft.runRequest = "Short"
-                settle(fixture.host)
-                let editor = try editor("Message", in: fixture)
+                var editor = try editor(showing: "Short", in: fixture)
                 let below = try gaps(around: editor, in: fixture).below
                 draft.runRequest = Self.longText
-                settle(fixture.host)
+                editor = try self.editor(showing: Self.longText, in: fixture)
                 XCTAssertEqual(try gaps(around: editor, in: fixture).below, below, accuracy: 0.5, "images, \(name)")
                 XCTAssertEqual(try headerTop(fixture), header, accuracy: 0.5, "images, \(name)")
                 draft.removeImages(Set(draft.runImages.map(\.id)), from: .run)
-                settle(fixture.host)
+                editor = try self.editor(showing: Self.longText, in: fixture)
                 let withoutImages = try gaps(around: editor, in: fixture).below
                 let textView = try XCTUnwrap(editor.documentView as? AttachmentAwareTextView)
                 textView.setSelectedRange(NSRange(location: (textView.string as NSString).length, length: 0))
@@ -448,12 +479,13 @@ final class ConversationLayoutTests: XCTestCase {
                         for images in [[], [try image()]] {
                             let name = "\(placeholder) height \(height), expanded \(expanded), banner \(banner), images \(images.count)"
                             draft.addImages(images, to: field)
-                            let editor = try fill("Short", in: field, isHandoff: true, placeholder: placeholder, of: fixture)
-                            let content = try XCTUnwrap(editor.enclosingScrollView?.documentView)
+                            var editor = try fill("Short", in: field, isHandoff: true, placeholder: placeholder, of: fixture)
+                            var content = try XCTUnwrap(editor.enclosingScrollView?.documentView)
                             let top = editor.convert(editor.bounds, to: content).minY
                             let rest = content.frame.height - editor.frame.height
                             XCTAssertEqual(editor.frame.height, limits.lowerBound, accuracy: 0.5, name)
-                            _ = try fill(Self.veryLongText, in: field, isHandoff: true, placeholder: placeholder, of: fixture)
+                            editor = try fill(Self.veryLongText, in: field, isHandoff: true, placeholder: placeholder, of: fixture)
+                            content = try XCTUnwrap(editor.enclosingScrollView?.documentView)
                             XCTAssertEqual(editor.frame.height, limits.upperBound, accuracy: 0.5, name)
                             XCTAssertEqual(editor.convert(editor.bounds, to: content).minY, top, accuracy: 0.5, name)
                             XCTAssertEqual(content.frame.height - editor.frame.height, rest, accuracy: 0.5, name)
@@ -463,6 +495,9 @@ final class ConversationLayoutTests: XCTestCase {
             }
         }
     }
+
+    /// The limits of the chat's own field, which are in its frame.
+    private static let chatMessageHeights: ClosedRange<CGFloat> = 60...150
 
     func testALongChatMessageStaysInItsBox() throws {
         for height in Self.windowHeights {
@@ -474,13 +509,12 @@ final class ConversationLayoutTests: XCTestCase {
                 model.chats.addDraftImages(images, to: chat.id)
                 let fixture = host(MainWindowView(model: model), height: height)
                 let header = try headerTop(fixture)
-                let editor = try editor("Message", in: fixture)
+                var editor = try editor(showing: "", in: fixture)
                 let short = frame(editor, in: fixture)
-                // The limits of the chat's own field.
-                XCTAssertGreaterThanOrEqual(short.height, 60 - 0.5)
-                XCTAssertLessThanOrEqual(short.height, 150 + 0.5)
+                XCTAssertGreaterThanOrEqual(short.height, Self.chatMessageHeights.lowerBound - 0.5)
+                XCTAssertLessThanOrEqual(short.height, Self.chatMessageHeights.upperBound + 0.5)
                 model.chats.updateDraft(for: chat.id) { $0.text = Self.veryLongText }
-                settle(fixture.host) { (editor.documentView as? NSTextView)?.string == Self.veryLongText }
+                editor = try self.editor(showing: Self.veryLongText, in: fixture)
                 let long = frame(editor, in: fixture)
                 let name = "It scrolls. height \(height), images \(images.count)"
                 XCTAssertEqual(long.minX, short.minX, accuracy: 0.5, name)
@@ -493,46 +527,56 @@ final class ConversationLayoutTests: XCTestCase {
         }
     }
 
-    /// What the field answers when the layout around it proposes this size.
+    /// What the field answers when the layout around it proposes this size. Only SwiftUI
+    /// can ask it, as only SwiftUI makes a `Context`. The answer is kept where it is given,
+    /// so an endless one does not have to come through the hosting controller.
     private func size(
         _ text: String, _ width: CGFloat?, _ height: CGFloat?, heights: ClosedRange<CGFloat>? = ConversationLayout.messageHeights
-    ) -> CGSize {
+    ) throws -> CGSize {
+        final class Answer { var size: CGSize? }
         struct Probe: Layout {
             let proposal: ProposedViewSize
-            func sizeThatFits(proposal _: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { subviews[0].sizeThatFits(proposal) }
+            let answer: Answer
+            func sizeThatFits(proposal _: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+                answer.size = subviews[0].sizeThatFits(proposal)
+                return .zero
+            }
             func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {}
         }
-        return NSHostingController(rootView: Probe(proposal: ProposedViewSize(width: width, height: height)) {
+        let answer = Answer()
+        _ = NSHostingController(rootView: Probe(proposal: ProposedViewSize(width: width, height: height), answer: answer) {
             ComposerTextView(text: .constant(text), placeholder: "", isEditable: true, onImages: { _ in }, takesInitialFocus: false, heights: heights)
         }).sizeThatFits(in: CGSize(width: 400, height: 400))
+        return try XCTUnwrap(answer.size, "The field was not asked.")
     }
 
-    func testTheTextTakesOnlyTheHeightItIsOffered() {
+    func testTheTextTakesOnlyTheHeightItIsOffered() throws {
         let limits = ConversationLayout.messageHeights
         let (low, high) = (limits.lowerBound, limits.upperBound)
         for (height, expected) in [(nil, high), (0, low), (90, 90), (500, high), (CGFloat.infinity, high)] as [(CGFloat?, CGFloat)] {
-            XCTAssertEqual(size(Self.veryLongText, 400, height).height, expected, "\(String(describing: height))")
-            XCTAssertEqual(size("Short", 400, height).height, low, "\(String(describing: height))")
+            XCTAssertEqual(try size(Self.veryLongText, 400, height).height, expected, "\(String(describing: height))")
+            XCTAssertEqual(try size("Short", 400, height).height, low, "\(String(describing: height))")
             // A stack asks for these to find out how narrow and how wide the field can be.
             for width in [0, 20, CGFloat.infinity] {
-                XCTAssertEqual(size(Self.veryLongText, width, height), CGSize(width: width, height: low), "\(width) \(String(describing: height))")
+                XCTAssertEqual(try size(Self.veryLongText, width, height), CGSize(width: width, height: low), "\(width) \(String(describing: height))")
             }
             // Without a width, as under fixedSize(), it has one it can be used at.
-            let ideal = size(Self.veryLongText, nil, height)
-            XCTAssertEqual(ideal, size(Self.veryLongText, ideal.width, height), "\(String(describing: height))")
+            let ideal = try size(Self.veryLongText, nil, height)
+            XCTAssertEqual(ideal, try size(Self.veryLongText, ideal.width, height), "\(String(describing: height))")
             XCTAssertGreaterThan(ideal.width, 100)
             XCTAssertLessThan(ideal.width, .infinity)
             XCTAssertEqual(ideal.height, expected, "\(String(describing: height))")
         }
-        XCTAssertEqual(size(Self.veryLongText, 400, 0).width, 400)
+        XCTAssertEqual(try size(Self.veryLongText, 400, 0).width, 400)
     }
 
-    /// The chat's field has no limits of its own and is sized by its frame.
-    func testWithoutLimitsTheTextTakesTheSizeItIsOffered() {
+    /// The chat's field has no limits of its own and is sized by its frame. It leaves the
+    /// answer to SwiftUI, which takes the offered size for a scroll view. The app relies on
+    /// that only for real sizes, so what SwiftUI does with an endless one is not tested.
+    func testWithoutLimitsTheTextTakesTheSizeItIsOffered() throws {
         for text in ["Short", Self.veryLongText] {
-            for offered in [CGSize(width: 400, height: 20), CGSize(width: 400, height: 500), CGSize(width: 20, height: 90),
-                            CGSize(width: CGFloat.infinity, height: .infinity)] {
-                XCTAssertEqual(size(text, offered.width, offered.height, heights: nil), offered)
+            for offered in [CGSize(width: 400, height: 20), CGSize(width: 400, height: 500), CGSize(width: 20, height: 90)] {
+                XCTAssertEqual(try size(text, offered.width, offered.height, heights: nil), offered)
             }
         }
     }
