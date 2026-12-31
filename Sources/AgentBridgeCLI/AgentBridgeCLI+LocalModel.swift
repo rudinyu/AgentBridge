@@ -227,7 +227,7 @@ extension AgentBridgeCLI {
         if settings.backend == .openAICompatible {
             print("An OpenAI-compatible server keeps the context it loaded the model with; Local requests are refused when the configured window is larger.")
             if let levels = info.reasoningEffortLevels {
-                print("Server-reported reasoning effort levels: \(levels.isEmpty ? "none" : levels.joined(separator: ", "))")
+                print("Server-reported reasoning effort levels: \(levels.isEmpty ? "no levels" : levels.joined(separator: ", ")). `--reasoning-effort none` turns thinking off.")
             } else {
                 print("Reasoning effort levels: not reported. Server default is safest; a manually selected level may be ignored or rejected.")
             }

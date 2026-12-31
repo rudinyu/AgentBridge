@@ -52,7 +52,7 @@ A context preview uses the smaller of the configured and loaded windows when the
 
 ### Reasoning effort
 
-For the OpenAI-compatible backend, **Reasoning effort** in the Local model settings, or `agentbridge local configure ... --reasoning-effort default|LEVEL`, sends `reasoning_effort` with each chat request. **Server default** sends nothing. After **Detect context size**, the choices are the levels llama.cpp reports for the model's chat template, and before each run a level outside that list is refused before anything is sent. When the server reports no levels, the common choices and a custom level are sent without a check, and the server may ignore or reject them. Ollama is sent nothing.
+For the OpenAI-compatible backend, **Reasoning effort** in the Local model settings, or `agentbridge local configure ... --reasoning-effort default|LEVEL`, sends `reasoning_effort` with each chat request. **Server default** sends nothing. After **Detect context size**, the choices are the levels llama.cpp reports for the model's chat template, plus `none`, which turns thinking off. Before each run, any other level is refused before anything is sent. When the server reports no levels, the common choices and a custom level are sent without a check, and the server may ignore or reject them. Ollama is sent nothing.
 
 ### Keeping the model loaded
 

@@ -52,7 +52,7 @@ agentbridge chat send CHAT-ID < prompt.txt
 
 ### 推理強度
 
-後端為 OpenAI 相容服務時，Local 模型設定中的「**推理強度**」，或 `agentbridge local configure ... --reasoning-effort default|LEVEL`，會在每次聊天要求中送出 `reasoning_effort`。選「**伺服器預設**」則不送出。按過「偵測上下文容量」後，選項會是 llama.cpp 針對模型對話範本回報的強度；每次執行前，不在清單中的強度會在送出任何內容前被拒絕。伺服器沒有回報強度時，常見選項與自訂強度會直接送出、不做檢查，伺服器可能忽略或拒絕。Ollama 不會收到這個設定。
+後端為 OpenAI 相容服務時，Local 模型設定中的「**推理強度**」，或 `agentbridge local configure ... --reasoning-effort default|LEVEL`，會在每次聊天要求中送出 `reasoning_effort`。選「**伺服器預設**」則不送出。按過「偵測上下文容量」後，選項會是 llama.cpp 針對模型對話範本回報的強度，再加上關閉思考的 `none`；每次執行前，其他強度會在送出任何內容前被拒絕。伺服器沒有回報強度時，常見選項與自訂強度會直接送出、不做檢查，伺服器可能忽略或拒絕。Ollama 不會收到這個設定。
 
 ### 保持模型載入
 

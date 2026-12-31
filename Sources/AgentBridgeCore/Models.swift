@@ -62,6 +62,10 @@ public struct LocalModelSettings: Codable, Equatable, Sendable {
     /// capabilities; that choice is explicitly marked as unverified in the UI.
     public static let commonReasoningEfforts = ["low", "high", "xhigh"]
 
+    /// Turns thinking off. llama.cpp's server handles this value itself, so it
+    /// works whether or not the model's chat template lists it as a level.
+    public static let reasoningEffortOff = "none"
+
     /// Reasoning effort is a single short ASCII token so it can be safely
     /// validated before it reaches a loopback server.
     public static func isValidReasoningEffort(_ effort: String?) -> Bool {
@@ -86,9 +90,11 @@ public struct LocalModelSettings: Codable, Equatable, Sendable {
               (1_024...131_072).contains(contextWindowTokens),
               (1...32_768).contains(maxOutputTokens),
               contextWindowTokens - maxOutputTokens > 512,
-              Self.isValidKeepAlive(keepAliveMinutes),
-              Self.isValidReasoningEffort(reasoningEffort) else {
+              Self.isValidKeepAlive(keepAliveMinutes) else {
             throw AgentBridgeError.invalidInput("Local model settings are invalid. Check the endpoint, model name, context window, and output limit.")
+        }
+        guard Self.isValidReasoningEffort(reasoningEffort) else {
+            throw AgentBridgeError.invalidInput("The reasoning effort must be 1–64 letters, digits, hyphens, underscores or periods, without spaces.")
         }
     }
 
@@ -144,6 +150,14 @@ public struct LocalModelContextInfo: Equatable, Sendable {
         self.loadedTokens = loadedTokens
         self.isLoaded = isLoaded
         self.reasoningEffortLevels = reasoningEffortLevels
+    }
+
+    /// What can be selected when the server reports its levels: those levels,
+    /// and turning thinking off. Nil when it reports none of this.
+    public var reasoningEffortChoices: [String]? {
+        guard let levels = reasoningEffortLevels else { return nil }
+        let off = LocalModelSettings.reasoningEffortOff
+        return [off] + levels.filter { $0 != off }
     }
 
     public var reportsAnything: Bool {

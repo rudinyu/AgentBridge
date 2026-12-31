@@ -2494,7 +2494,9 @@
 "value.file.untracked" = "added";
 "value.file.unknown" = "unknown";
 "Server default" = "Server default";
-"Unsupported selection: %@" = "Unsupported selection: %@";
+"Custom level: %@" = "Custom level: %@";
+"Not reported by the server: %@" = "Not reported by the server: %@";
+"none (thinking off)" = "none (thinking off)";
 "Reasoning choices come from the local server's reported chat-template capabilities. Server default sends no reasoning_effort field." = "Reasoning choices come from the local server's reported chat-template capabilities. Server default sends no reasoning_effort field.";
 "The local server did not report supported reasoning levels. Server default is safest; common choices are sent per request and may be ignored or rejected. A custom level is also unverified." = "The local server did not report supported reasoning levels. Server default is safest; common choices are sent per request and may be ignored or rejected. A custom level is also unverified.";
 "Custom level (unverified)" = "Custom level (unverified)";
@@ -2506,4 +2508,6 @@
 "This Local server loaded the model with %@ tokens of context. Requests are refused if the configured window is larger; lower it, or reload the model with a longer context." = "This Local server loaded the model with %@ tokens of context. Requests are refused if the configured window is larger; lower it, or reload the model with a longer context.";
 "OpenAI-compatible servers keep the context they loaded. A reported loaded value is used for the suggestion and context preview; reload the model with a longer context to increase it." = "OpenAI-compatible servers keep the context they loaded. A reported loaded value is used for the suggestion and context preview; reload the model with a longer context to increase it.";
 "The local server loaded the model with a context length of %@ tokens, below the configured %@ tokens. Lower the Local context window to %@ tokens or less, or reload the model with a longer context length." = "The local server loaded the model with a context length of %@ tokens, below the configured %@ tokens. Lower the Local context window to %@ tokens or less, or reload the model with a longer context length.";
-"The selected reasoning effort is not supported by the local server's chat template. Available server-reported levels: %@. Choose Server default or a server-reported level." = "The selected reasoning effort is not supported by the local server's chat template. Available server-reported levels: %@. Choose Server default or a server-reported level.";
+"The selected reasoning effort is not supported by the local server's chat template. Choose Server default, none to turn thinking off, or a server-reported level: %@." = "The selected reasoning effort is not supported by the local server's chat template. Choose Server default, none to turn thinking off, or a server-reported level: %@.";
+"The local server reports no reasoning effort levels for this model. Choose Server default, or none to turn thinking off." = "The local server reports no reasoning effort levels for this model. Choose Server default, or none to turn thinking off.";
+"The reasoning effort must be 1–64 letters, digits, hyphens, underscores or periods, without spaces." = "The reasoning effort must be 1–64 letters, digits, hyphens, underscores or periods, without spaces.";

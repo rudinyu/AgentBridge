@@ -784,6 +784,35 @@ final class LocalModelClientTests: XCTestCase {
         XCTAssertFalse(server.requests.contains { $0.path == "/v1/chat/completions" })
     }
 
+    func testTurningThinkingOffIsSentWhateverLevelsTheServerReports() async throws {
+        let models = Data(#"{"data":[{"id":"local-chat"}]}"#.utf8)
+        let stream = Data([
+            #"data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}"#,
+            "data: [DONE]"
+        ].joined(separator: "\n\n").appending("\n\n").utf8)
+        for levels in [#"[]"#, #"["low","high"]"#, #"["none","low"]"#] {
+            let props = Data(#"{"default_generation_settings":{"n_ctx":8192},"chat_template_caps":{"reasoning_effort_levels":\#(levels)}}"#.utf8)
+            let server = try LoopbackHTTPServer { request in
+                switch request.path {
+                case "/v1/models": .json(models)
+                case "/props": .json(props)
+                case "/v1/chat/completions": .stream(stream, contentType: "text/event-stream")
+                default: .response(status: 404, headers: [:], body: Data())
+                }
+            }
+            defer { server.stop() }
+            var settings = openAISettings(server: server, model: "local-chat")
+            settings.reasoningEffort = "none"
+
+            let response = try await makeClient().generate(settings: settings, prompt: "Hello", cancellationRequestURL: nil)
+            XCTAssertEqual(response.text, "ok", levels)
+            let chat = try XCTUnwrap(server.requests.first { $0.path == "/v1/chat/completions" })
+            XCTAssertEqual(chat.jsonBody?["reasoning_effort"] as? String, "none", levels)
+            let info = try await makeClient().contextInfo(settings: settings)
+            XCTAssertEqual(info.reasoningEffortChoices?.filter { $0 == "none" }.count, 1, levels)
+        }
+    }
+
     func testMissingPropsUsesNoAdvertisedLevelsButKeepsServerDefaultAndExplicitChoiceSafe() async throws {
         let models = Data(#"{"data":[{"id":"local-chat"}]}"#.utf8)
         let stream = Data([
@@ -838,7 +867,9 @@ final class LocalModelClientTests: XCTestCase {
             XCTAssertNoThrow(try settings.validate())
         }
         settings.reasoningEffort = "invalid effort"
-        XCTAssertThrowsError(try settings.validate())
+        XCTAssertThrowsError(try settings.validate()) { error in
+            XCTAssertTrue(error.localizedDescription.contains("reasoning effort"), error.localizedDescription)
+        }
     }
 
     private func ollamaSettings(server: LoopbackHTTPServer, model: String) -> LocalModelSettings {

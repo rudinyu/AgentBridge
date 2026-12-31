@@ -680,6 +680,8 @@ final class ActiveExtensionRuntimeTests: XCTestCase {
     }
 
     func testOfflineMCPWireClientHandlesPaginationCallsAndImageContent() throws {
+        // The limits are generous because timing is not what this checks: with a
+        // busy CPU the fixture's Python can take more than 10 seconds to answer.
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let python = try MCPExecutableValidation.resolveAndDigest(pythonExecutable())
@@ -692,8 +694,8 @@ final class ActiveExtensionRuntimeTests: XCTestCase {
                 command: python.path,
                 args: ["-u", "-c", FakeMCPServer.program],
                 allowedTools: ["echo", "image_echo"],
-                startupTimeoutSeconds: 10,
-                toolTimeoutSeconds: 10,
+                startupTimeoutSeconds: 60,
+                toolTimeoutSeconds: 60,
                 maximumToolCallsPerRun: 2,
                 maximumToolResponseBytes: 4 * 1_024 * 1_024,
                 maximumTotalToolResponseBytes: 5 * 1_024 * 1_024
@@ -735,8 +737,8 @@ final class ActiveExtensionRuntimeTests: XCTestCase {
                 command: python.path,
                 args: ["-u", "-c", FakeMCPServer.program],
                 allowedTools: ["echo", "image_echo", "slow"],
-                startupTimeoutSeconds: 10,
-                toolTimeoutSeconds: 10,
+                startupTimeoutSeconds: 60,
+                toolTimeoutSeconds: 60,
                 maximumToolCallsPerRun: 1,
                 maximumToolResponseBytes: 1 * 1_024 * 1_024,
                 maximumTotalToolResponseBytes: 1 * 1_024 * 1_024

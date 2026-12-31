@@ -252,11 +252,14 @@ public final class LocalModelClient: @unchecked Sendable {
     static func requireReasoningEffortSupported(settings: LocalModelSettings, info: LocalModelContextInfo) throws {
         guard settings.backend == .openAICompatible,
               let selected = settings.reasoningEffort,
-              let supported = info.reasoningEffortLevels else { return }
-        guard !supported.contains(selected) else { return }
-        let availableLevels = supported.isEmpty ? "none" : supported.joined(separator: ", ")
+              let choices = info.reasoningEffortChoices,
+              !choices.contains(selected) else { return }
+        let levels = choices.filter { $0 != LocalModelSettings.reasoningEffortOff }
+        guard !levels.isEmpty else {
+            throw AgentBridgeError.invalidInput("The local server reports no reasoning effort levels for this model. Choose Server default, or none to turn thinking off.")
+        }
         throw AgentBridgeError.invalidInput(
-            String(format: "The selected reasoning effort is not supported by the local server's chat template. Available server-reported levels: %@. Choose Server default or a server-reported level.", availableLevels)
+            "The selected reasoning effort is not supported by the local server's chat template. Choose Server default, none to turn thinking off, or a server-reported level: \(levels.joined(separator: ", "))."
         )
     }
 
