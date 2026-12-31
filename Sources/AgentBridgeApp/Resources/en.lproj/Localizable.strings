@@ -2494,10 +2494,11 @@
 "value.file.untracked" = "added";
 "value.file.unknown" = "unknown";
 "Server default" = "Server default";
-"Custom level: %@" = "Custom level: %@";
-"Not reported by the server: %@" = "Not reported by the server: %@";
+"%@ (custom level)" = "%@ (custom level)";
+"%@ (not reported by the server)" = "%@ (not reported by the server)";
 "none (thinking off)" = "none (thinking off)";
 "Reasoning choices come from the local server's reported chat-template capabilities. Server default sends no reasoning_effort field." = "Reasoning choices come from the local server's reported chat-template capabilities. Server default sends no reasoning_effort field.";
+"Detect context size also asks the server which reasoning levels it supports. Until then, Server default is safest; common choices are sent per request and may be ignored or rejected. A custom level is also unverified." = "Detect context size also asks the server which reasoning levels it supports. Until then, Server default is safest; common choices are sent per request and may be ignored or rejected. A custom level is also unverified.";
 "The local server did not report supported reasoning levels. Server default is safest; common choices are sent per request and may be ignored or rejected. A custom level is also unverified." = "The local server did not report supported reasoning levels. Server default is safest; common choices are sent per request and may be ignored or rejected. A custom level is also unverified.";
 "Custom level (unverified)" = "Custom level (unverified)";
 "A custom effort value is sent without server capability validation and may be ignored or rejected." = "A custom effort value is sent without server capability validation and may be ignored or rejected.";
