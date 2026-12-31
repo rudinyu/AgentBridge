@@ -70,21 +70,31 @@ struct ComposerTextView: NSViewRepresentable {
         textView.needsDisplay = true
     }
 
+    /// The width when none is proposed, as under `fixedSize()`. SwiftUI's own size for
+    /// a scroll view is then 0, and no layout of the app asks for it.
+    private static let idealWidth: CGFloat = 240
+    /// The insets take about half of this, and hardly a word fits in the rest.
+    private static let narrowestTextWidth: CGFloat = 40
+    /// More text than this is taller than any limit used here, so it is not measured.
+    private static let measuredCharacters = 4_000
+
     /// Never taller than what is proposed, except for the lower limit: what is
     /// around the field gives it only that much, so more would be drawn outside it.
+    /// Endless width is taken as it is: a stack asks for it to learn that the field
+    /// can grow, and would not give it the rest of the row otherwise.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
         guard let heights, let textView = nsView.documentView as? NSTextView else { return nil }
-        let width = max(proposal.width ?? 0, 0)
+        let width = max(proposal.width ?? Self.idealWidth, 0)
         let height = min(textHeight(of: textView, width: width, within: heights), proposal.height ?? .infinity)
         return CGSize(width: width, height: max(height, heights.lowerBound))
     }
 
     private func textHeight(of textView: NSTextView, width: CGFloat, within heights: ClosedRange<CGFloat>) -> CGFloat {
-        // A stack also asks for no width and for endless width, to learn how flexible the field is.
-        guard width.isFinite, width > 40 else { return heights.lowerBound }
+        // A stack asks for these widths only to learn how flexible the field is, and never
+        // gives it one. Text wrapped at every letter would claim height it does not need.
+        guard width.isFinite, width > Self.narrowestTextWidth else { return heights.lowerBound }
         let padding = 2 * (textView.textContainerInset.width + (textView.textContainer?.lineFragmentPadding ?? 5))
-        // More text than this is taller than any limit used here.
-        let height = (String(text.prefix(4_000)) as NSString).boundingRect(
+        let height = (String(text.prefix(Self.measuredCharacters)) as NSString).boundingRect(
             with: CGSize(width: width - padding, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: textView.font ?? .preferredFont(forTextStyle: .body)]

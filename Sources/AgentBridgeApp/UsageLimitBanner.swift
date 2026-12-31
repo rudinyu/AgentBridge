@@ -18,8 +18,7 @@ struct UsageLimitBanner: View {
         TimelineView(.periodic(from: .now, by: 20)) { context in
             content(now: max(context.date, Date()))
         }
-        // After the memory panel, which its button opens, and before everything else.
-        .layoutPriority(1)
+        .layoutPriority(ConversationLayout.usageLimitPriority)
     }
 
     private func content(now: Date) -> some View {
@@ -138,6 +137,6 @@ struct UsageLimitContinuationNote: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .contain)
-        .layoutPriority(1)
+        .layoutPriority(ConversationLayout.usageLimitPriority)
     }
 }

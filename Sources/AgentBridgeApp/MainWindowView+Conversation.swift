@@ -2,6 +2,31 @@ import AppKit
 import AgentBridgeCore
 import SwiftUI
 
+/// How the parts of a project conversation share the window's height. The smallest
+/// window cannot show all of them in full, so these are tuned together.
+enum ConversationLayout {
+    // A stack gives height to the highest priority first. The transcript and the
+    // timeline keep the default, 0: they scroll, so they give way to everything else.
+    /// First, because the usage-limit banner's button opens a section in this panel.
+    static let memoryPanelPriority = 2.0
+    /// Before the message, so that a long one cannot push the notice's buttons away.
+    static let usageLimitPriority = 1.0
+    /// Before the transcript and the timeline, so that a long message gets its height.
+    static let composerPriority = 0.5
+
+    // A changes session has no composer. The memory panel comes first there too, so it
+    // is limited to a share, and the timeline is short, to leave the rest to the changes.
+    static let memoryPanelShareBesideChanges = 0.6
+    static let timelineHeight: CGFloat = 220
+    static let timelineHeightBesideChanges: CGFloat = 52
+
+    // How tall the text fields are, from a short text to a long one, which scrolls.
+    static let messageHeights: ClosedRange<CGFloat> = 78...118
+    /// Low, so that Draft plan stays in sight below a long request.
+    static let changeRequestHeights: ClosedRange<CGFloat> = 32...80
+    static let runRequestHeights: ClosedRange<CGFloat> = 70...120
+}
+
 extension MainWindowView {
     var conversationPanel: some View {
         VStack(spacing: 10) {
@@ -10,19 +35,20 @@ extension MainWindowView {
                 memoryPanel(session)
                 if session.policy.accessMode == .isolatedChanges {
                     usageLimitBanner(session)
+                    // No composer priority: its text fields are inside this panel, which scrolls.
                     changeWorkflowPanel(session)
-                    // Short, because the changes are the work here.
-                    activityTimeline(maxListHeight: 52)
+                    activityTimeline(maxListHeight: ConversationLayout.timelineHeightBesideChanges)
                 } else if session.provider == .local {
                     ProjectTranscript(model: model).id(session.id)
-                    composer(session).layoutPriority(Self.composerPriority)
+                    composer(session).layoutPriority(ConversationLayout.composerPriority)
                     activityTimeline()
                 } else if session.policy.accessMode == .readOnly {
                     ProjectTranscript(model: model).id(session.id)
                     usageLimitBanner(session)
-                    composer(session).layoutPriority(Self.composerPriority)
+                    composer(session).layoutPriority(ConversationLayout.composerPriority)
                     activityTimeline()
                 } else {
+                    // No composer priority: messages are typed in the terminal.
                     interactivePanel(session)
                     activityTimeline()
                 }
@@ -33,10 +59,6 @@ extension MainWindowView {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-
-    /// A long message gets its height before the transcript and the timeline, and
-    /// after the usage-limit banner, which has priority 1.
-    private static let composerPriority = 0.5
 
     /// The quick continue section may be closed or scrolled out of sight above, so its
     /// button asks the memory panel to open it and scroll to it.
@@ -109,14 +131,13 @@ extension MainWindowView {
                     }
                 }
         }
-        // Before the usage-limit banner, which has priority 1.
-        .layoutPriority(2)
+        .layoutPriority(ConversationLayout.memoryPanelPriority)
     }
 
     private static let quickContinueID = "quick-continue"
 
     private func memoryPanelContent(_ session: SessionRecord) -> some View {
-        ShrinkingScrollView(minHeight: 110, maxShare: session.policy.accessMode == .isolatedChanges ? 0.6 : 1) {
+        ShrinkingScrollView(minHeight: 110, maxShare: session.policy.accessMode == .isolatedChanges ? ConversationLayout.memoryPanelShareBesideChanges : 1) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Label("Shared Project Memory", systemImage: "brain.head.profile")
@@ -334,7 +355,7 @@ extension MainWindowView {
         }
     }
 
-    func activityTimeline(maxListHeight: CGFloat = 220) -> some View {
+    func activityTimeline(maxListHeight: CGFloat = ConversationLayout.timelineHeight) -> some View {
         GroupBox("Activity timeline") {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Ordered, redacted audit events. Progress, responses, and claims show what the underlying CLI reported; verification includes the process exit code and elapsed time.")
@@ -426,7 +447,7 @@ extension MainWindowView {
                     sessionID: session.id,
                     field: .run,
                     placeholder: model.localized("Message (type @ to name a project file)"),
-                    heights: 78...118,
+                    heights: ConversationLayout.messageHeights,
                     isLocked: isLoadingContextPreview || model.selectedSessionIsRunning,
                     listsFilesAbove: true
                 )
