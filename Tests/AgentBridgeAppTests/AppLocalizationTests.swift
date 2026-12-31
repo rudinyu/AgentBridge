@@ -78,14 +78,6 @@ final class AppLocalizationTests: XCTestCase {
             language: .traditionalChinese
         )
         XCTAssertEqual(shown, "已載入共享記憶 revision 7，包含 3 個先前回合（內容已截短）.")
-
-        XCTAssertEqual(
-            AppLocalization.display(
-                "The selected reasoning effort is not supported by the local server's chat template. Available server-reported levels: none. Choose Server default or a server-reported level.",
-                language: .traditionalChinese
-            ),
-            "所選推理強度不受本機伺服器的對話範本支援。伺服器回報的可用推理強度：無。請選擇伺服器預設或伺服器回報的其中一種強度。"
-        )
     }
 
     /// Takes the refusal from the code that writes it, so rewording it without
@@ -99,6 +91,24 @@ final class AppLocalizationTests: XCTestCase {
                 "本機伺服器以 4096 tokens 的上下文長度載入模型，小於設定的 8192 tokens。請把 Local 上下文視窗調低到 4096 tokens 以下，或以更長的上下文重新載入模型。"
             )
         }
+    }
+
+    func testChineseTranslatesReasoningEffortRefusals() {
+        func shown(_ effort: String, levels: [String]) -> String? {
+            let settings = LocalModelSettings(backend: .openAICompatible, model: "local-chat", reasoningEffort: effort)
+            let info = LocalModelContextInfo(modelMaximumTokens: nil, loadedTokens: nil, isLoaded: nil, reasoningEffortLevels: levels)
+            do {
+                try settings.validate()
+                try LocalModelClient.requireReasoningEffortSupported(settings: settings, info: info)
+                return nil
+            } catch {
+                return AppLocalization.display(error.localizedDescription, language: .traditionalChinese)
+            }
+        }
+        XCTAssertEqual(shown("medium", levels: ["low", "high"]), "所選推理強度不受本機伺服器的對話範本支援。請選擇伺服器預設、用 none 關閉思考，或選擇伺服器回報的強度：low, high。")
+        XCTAssertEqual(shown("medium", levels: []), "本機伺服器沒有為這個模型回報任何推理強度。請選擇伺服器預設，或用 none 關閉思考。")
+        XCTAssertEqual(shown("very high", levels: []), "推理強度必須是 1–64 個英文字母、數字、連字號、底線或句點，不能有空格。")
+        XCTAssertNil(shown("none", levels: []))
     }
 
     func testChineseLeavesUnknownTextAlone() {

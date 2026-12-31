@@ -7,7 +7,7 @@ struct LocalModelSettingsSection: View {
     private var localSettings: LocalModelSettings { model.settings.localModel }
 
     private var reasoningEffortChoices: [String] {
-        model.localModelContextInfo?.reasoningEffortLevels ?? LocalModelSettings.commonReasoningEfforts
+        model.localModelContextInfo?.reasoningEffortChoices ?? LocalModelSettings.commonReasoningEfforts
     }
 
     var body: some View {
@@ -50,11 +50,14 @@ struct LocalModelSettingsSection: View {
                     Picker(model.localized("Reasoning effort"), selection: $model.settings.localModel.reasoningEffort) {
                         Text(model.localized("Server default")).tag(Optional<String>.none)
                         ForEach(reasoningEffortChoices, id: \.self) { effort in
-                            Text(effort).tag(Optional(effort))
+                            Text(effort == LocalModelSettings.reasoningEffortOff ? model.localized("none (thinking off)") : effort)
+                                .tag(Optional(effort))
                         }
                         if let selected = localSettings.reasoningEffort,
                            !reasoningEffortChoices.contains(selected) {
-                            Text(model.localizedFormat("Unsupported selection: %@", selected))
+                            Text(model.localModelContextInfo?.reasoningEffortLevels == nil
+                                ? model.localizedFormat("Custom level: %@", selected)
+                                : model.localizedFormat("Not reported by the server: %@", selected))
                                 .tag(Optional(selected))
                         }
                     }
