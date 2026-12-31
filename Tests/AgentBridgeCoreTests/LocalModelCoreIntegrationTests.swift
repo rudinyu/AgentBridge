@@ -46,6 +46,36 @@ final class LocalModelCoreIntegrationTests: XCTestCase {
         XCTAssertThrowsError(try LocalModelClient.validateSettings(settings))
     }
 
+    func testDetectedLoadedContextCapsOpenAICompressionBudget() throws {
+        let root = try temporaryDirectory("AgentBridge-LocalContextBudget")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, service, _) = try makeService(root: root)
+
+        var openAI = LocalModelSettings(
+            backend: .openAICompatible,
+            model: "local-chat",
+            contextWindowTokens: 8_192,
+            maxOutputTokens: 1_024
+        )
+        XCTAssertEqual(
+            try service.localContextInputByteBudget(openAI, reportedLoadedContextTokens: 4_096),
+            2_560,
+            "The UTF-8 byte cap uses the smaller, server-reported loaded context."
+        )
+        XCTAssertEqual(
+            try service.localContextInputByteBudget(openAI, reportedLoadedContextTokens: 16_384),
+            6_656,
+            "A larger server context does not exceed the user's configured window."
+        )
+
+        openAI.backend = .ollama
+        XCTAssertEqual(
+            try service.localContextInputByteBudget(openAI, reportedLoadedContextTokens: 4_096),
+            6_656,
+            "Ollama applies the configured context per request, so an OpenAI-style loaded cap is ignored."
+        )
+    }
+
     func testLocalProfilesHaveSeparateConsentAndNeverCreateCredentialDirectories() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("AgentBridge-LocalProfiles-\(UUID().uuidString)", isDirectory: true)
@@ -244,7 +274,11 @@ final class LocalModelCoreIntegrationTests: XCTestCase {
             "data: [DONE]"
         ].joined(separator: "\n\n").appending("\n\n").utf8)
         let server = try LoopbackHTTPServer { request in
-            request.method == "GET" ? .json(modelList) : .stream(response, contentType: "text/event-stream")
+            switch request.path {
+            case "/v1/models": .json(modelList)
+            case "/props", "/api/v1/models": .response(status: 404, headers: [:], body: Data())
+            default: .stream(response, contentType: "text/event-stream")
+            }
         }
         defer { server.stop() }
 
@@ -284,8 +318,9 @@ final class LocalModelCoreIntegrationTests: XCTestCase {
         XCTAssertEqual(snapshot.turns[1].assistantText, "Project answer")
 
         let requests = server.requests
-        XCTAssertEqual(requests.map(\.method), ["GET", "GET", "POST"])
-        XCTAssertEqual(requests.map(\.path), ["/v1/models", "/api/v1/models", "/v1/chat/completions"])
+        XCTAssertEqual(requests.filter { $0.method == "GET" }.count, 3)
+        XCTAssertEqual(Set(requests.map(\.path)), Set(["/v1/models", "/props", "/api/v1/models", "/v1/chat/completions"]))
+        XCTAssertEqual(requests.filter { $0.method == "POST" }.map(\.path), ["/v1/chat/completions"])
         XCTAssertFalse(requests.contains { $0.headers["authorization"] != nil })
         let body = try XCTUnwrap(requests.last?.jsonBody)
         let messages = try XCTUnwrap(body["messages"] as? [[String: Any]])

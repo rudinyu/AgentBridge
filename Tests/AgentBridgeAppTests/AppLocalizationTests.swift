@@ -1,5 +1,6 @@
 import XCTest
 @testable import AgentBridgeApp
+@testable import AgentBridgeCore
 
 final class AppLocalizationTests: XCTestCase {
     private func makeAppBundle(withResources: Bool) throws -> Bundle {
@@ -77,6 +78,27 @@ final class AppLocalizationTests: XCTestCase {
             language: .traditionalChinese
         )
         XCTAssertEqual(shown, "已載入共享記憶 revision 7，包含 3 個先前回合（內容已截短）.")
+
+        XCTAssertEqual(
+            AppLocalization.display(
+                "The selected reasoning effort is not supported by the local server's chat template. Available server-reported levels: none. Choose Server default or a server-reported level.",
+                language: .traditionalChinese
+            ),
+            "所選推理強度不受本機伺服器的對話範本支援。伺服器回報的可用推理強度：無。請選擇伺服器預設或伺服器回報的其中一種強度。"
+        )
+    }
+
+    /// Takes the refusal from the code that writes it, so rewording it without
+    /// its translation fails here.
+    func testChineseTranslatesTheLoadedContextRefusal() {
+        let settings = LocalModelSettings(backend: .openAICompatible, model: "local-chat", contextWindowTokens: 8_192)
+        let info = LocalModelContextInfo(modelMaximumTokens: nil, loadedTokens: 4_096, isLoaded: true)
+        XCTAssertThrowsError(try LocalModelClient.requireContextFits(settings: settings, info: info)) { error in
+            XCTAssertEqual(
+                AppLocalization.display(error.localizedDescription, language: .traditionalChinese),
+                "本機伺服器以 4096 tokens 的上下文長度載入模型，小於設定的 8192 tokens。請把 Local 上下文視窗調低到 4096 tokens 以下，或以更長的上下文重新載入模型。"
+            )
+        }
     }
 
     func testChineseLeavesUnknownTextAlone() {

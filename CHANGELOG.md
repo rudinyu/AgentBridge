@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.26.0 — 2026-12-31
+
+### Added
+
+- **Reasoning effort for Local OpenAI-compatible models:** choose an effort per request, with supported levels read from llama.cpp's chat-template capabilities; unsupported selections are refused before chat is sent.
+- **Context previews that match the loaded context:** for OpenAI-compatible servers that report a loaded context, the Local context preview uses the smaller of the configured and loaded windows, after reserving output tokens and a safety margin. The App uses the value from its last **Detect context size**; the CLI asks the server for each preview.
+- **llama.cpp's loaded context:** **Detect context size**, `agentbridge local context` and the check before each OpenAI-compatible Local run now also read it, from the server's `/props`. As with LM Studio, a run is refused before anything is sent while the configured context window is larger than the loaded one.
+
 ## 0.25.1 — 2026-12-30
 
 ### Fixed

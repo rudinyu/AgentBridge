@@ -137,10 +137,16 @@ public final class LocalModelClient: @unchecked Sendable {
                             )
                         }
                         if settings.backend == .openAICompatible {
-                            // Best effort: a server without LM Studio's REST API
-                            // reports nothing, and the request goes ahead as before.
-                            let info = await Self.lmStudioContextInfo(settings: settings, session: session, includesLegacyAPI: false)
+                            // Both llama.cpp /props and LM Studio's REST API are
+                            // optional. Use whichever capabilities the local
+                            // server exposes before submitting chat.
+                            let info = try await Self.openAICompatibleContextInfo(
+                                settings: settings,
+                                session: session,
+                                includesLegacyAPI: false
+                            )
                             try Self.requireContextFits(settings: settings, info: info)
+                            try Self.requireReasoningEffortSupported(settings: settings, info: info)
                         }
                         if !images.isEmpty {
                             try await Self.requireVisionSupport(settings: settings, session: session)
@@ -190,8 +196,8 @@ public final class LocalModelClient: @unchecked Sendable {
 
     /// Asks the server how much context the selected model supports and, where
     /// it reports one, the context it is loaded with. Ollama answers through
-    /// `/api/show` and `/api/ps`; an OpenAI-compatible server answers only if it
-    /// offers LM Studio's REST API, and otherwise both values are unknown.
+    /// `/api/show` and `/api/ps`; OpenAI-compatible servers may report llama.cpp
+    /// `/props` or LM Studio REST API details. Unsupported introspection is optional.
     /// This only reads; it never loads or downloads a model.
     public func contextInfo(settings: LocalModelSettings) async throws -> LocalModelContextInfo {
         try settings.validate()
@@ -207,7 +213,7 @@ public final class LocalModelClient: @unchecked Sendable {
                 case .ollama:
                     return try await Self.ollamaContextInfo(settings: settings, session: session)
                 case .openAICompatible:
-                    return await Self.lmStudioContextInfo(settings: settings, session: session)
+                    return try await Self.openAICompatibleContextInfo(settings: settings, session: session)
                 }
             } onCancel: {
                 session.invalidateAndCancel()
@@ -233,7 +239,7 @@ public final class LocalModelClient: @unchecked Sendable {
         guard settings.backend == .openAICompatible else { return }
         if let loaded = info.loadedTokens, settings.contextWindowTokens > loaded {
             throw AgentBridgeError.invalidInput(
-                "LM Studio loaded the model with a context length of \(loaded) tokens, below the configured \(settings.contextWindowTokens) tokens. Lower the Local context window to \(loaded) tokens or less, or reload the model in LM Studio with a longer context length."
+                "The local server loaded the model with a context length of \(loaded) tokens, below the configured \(settings.contextWindowTokens) tokens. Lower the Local context window to \(loaded) tokens or less, or reload the model with a longer context length."
             )
         }
         if info.loadedTokens == nil, let maximum = info.modelMaximumTokens, settings.contextWindowTokens > maximum {
@@ -241,6 +247,17 @@ public final class LocalModelClient: @unchecked Sendable {
                 "The selected model supports at most \(maximum) tokens of context, below the configured \(settings.contextWindowTokens) tokens; lower the Local context window and try again."
             )
         }
+    }
+
+    static func requireReasoningEffortSupported(settings: LocalModelSettings, info: LocalModelContextInfo) throws {
+        guard settings.backend == .openAICompatible,
+              let selected = settings.reasoningEffort,
+              let supported = info.reasoningEffortLevels else { return }
+        guard !supported.contains(selected) else { return }
+        let availableLevels = supported.isEmpty ? "none" : supported.joined(separator: ", ")
+        throw AgentBridgeError.invalidInput(
+            String(format: "The selected reasoning effort is not supported by the local server's chat template. Available server-reported levels: %@. Choose Server default or a server-reported level.", availableLevels)
+        )
     }
 
     private static func ollamaContextInfo(settings: LocalModelSettings, session: URLSession) async throws -> LocalModelContextInfo {
@@ -320,6 +337,81 @@ public final class LocalModelClient: @unchecked Sendable {
             return info
         }
         return LocalModelContextInfo(modelMaximumTokens: nil, loadedTokens: nil, isLoaded: nil)
+    }
+
+    private static func openAICompatibleContextInfo(
+        settings: LocalModelSettings,
+        session: URLSession,
+        includesLegacyAPI: Bool = true
+    ) async throws -> LocalModelContextInfo {
+        async let propsTask = llamaCppContextInfo(settings: settings, session: session)
+        async let studioTask = lmStudioContextInfo(
+            settings: settings,
+            session: session,
+            includesLegacyAPI: includesLegacyAPI
+        )
+        let (props, studio) = try await (propsTask, studioTask)
+        if Task.isCancelled { throw CancellationError() }
+        return LocalModelContextInfo(
+            modelMaximumTokens: studio.modelMaximumTokens,
+            loadedTokens: props.loadedTokens ?? studio.loadedTokens,
+            isLoaded: props.isLoaded ?? studio.isLoaded,
+            reasoningEffortLevels: props.reasoningEffortLevels
+        )
+    }
+
+    /// llama.cpp exposes its active context size and chat-template reasoning
+    /// levels from the loopback `/props` endpoint. Other OpenAI-compatible
+    /// servers commonly return 404 or a different response, so this is optional.
+    private static func llamaCppContextInfo(settings: LocalModelSettings, session: URLSession) async throws -> LocalModelContextInfo {
+        guard let url = try? endpointURL(settings: settings, suffix: "/props", native: true) else {
+            return LocalModelContextInfo(modelMaximumTokens: nil, loadedTokens: nil, isLoaded: nil)
+        }
+        do {
+            let data = try await readModelList(request: getRequest(url), session: session)
+            return parseLlamaCppProps(data)
+                ?? LocalModelContextInfo(modelMaximumTokens: nil, loadedTokens: nil, isLoaded: nil)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            return LocalModelContextInfo(modelMaximumTokens: nil, loadedTokens: nil, isLoaded: nil)
+        }
+    }
+
+    static func parseLlamaCppProps(_ data: Data) -> LocalModelContextInfo? {
+        guard data.count <= maximumResponseBytes,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let generation = object["default_generation_settings"] as? [String: Any]
+        let loaded = contextTokens(generation?["n_ctx"])
+        let caps = object["chat_template_caps"] as? [String: Any]
+        let levels: [String]?
+        if let rawLevels = caps?["reasoning_effort_levels"] as? [Any] {
+            var seen = Set<String>()
+            let parsedLevels = Array(rawLevels.prefix(64).compactMap { value -> String? in
+                guard let value = value as? String,
+                      LocalModelSettings.isValidReasoningEffort(value),
+                      seen.insert(value).inserted else { return nil }
+                return value
+            })
+            if rawLevels.isEmpty {
+                levels = []
+            } else if parsedLevels.isEmpty {
+                levels = nil
+            } else {
+                levels = parsedLevels
+            }
+        } else {
+            levels = nil
+        }
+        guard loaded != nil || levels != nil else { return nil }
+        return LocalModelContextInfo(
+            modelMaximumTokens: nil,
+            loadedTokens: loaded,
+            isLoaded: loaded == nil ? nil : true,
+            reasoningEffortLevels: levels
+        )
     }
 
     private static func getRequest(_ url: URL) -> URLRequest {
@@ -677,6 +769,9 @@ public final class LocalModelClient: @unchecked Sendable {
                 "stream": true,
                 "max_tokens": settings.maxOutputTokens
             ]
+            if let reasoningEffort = settings.reasoningEffort {
+                body["reasoning_effort"] = reasoningEffort
+            }
         }
         do {
             request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])

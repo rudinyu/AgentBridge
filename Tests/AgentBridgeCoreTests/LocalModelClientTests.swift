@@ -137,9 +137,11 @@ final class LocalModelClientTests: XCTestCase {
             "data: [DONE]"
         ].joined(separator: "\n\n").appending("\n\n").utf8)
         let server = try LoopbackHTTPServer { request in
-            request.method == "GET"
-                ? .json(modelList)
-                : .stream(stream, contentType: "text/event-stream")
+            switch request.path {
+            case "/v1/models": .json(modelList)
+            case "/props", "/api/v1/models": .response(status: 404, headers: [:], body: Data())
+            default: .stream(stream, contentType: "text/event-stream")
+            }
         }
         defer { server.stop() }
         let prompt = "Explain this."
@@ -154,10 +156,13 @@ final class LocalModelClientTests: XCTestCase {
         XCTAssertEqual(response.text, "Hello world")
         XCTAssertEqual(response.usage.inputTokens, 19)
         XCTAssertEqual(response.usage.outputTokens, 2)
-        // The middle request asks LM Studio's API for the loaded context; this
-        // server is not LM Studio, so the run goes ahead.
-        XCTAssertEqual(server.requests.map(\.path), ["/v1/models", "/api/v1/models", "/v1/chat/completions"])
-        let body = try XCTUnwrap(server.requests.last?.jsonBody)
+        // OpenAI-compatible preflight probes optional llama.cpp and LM Studio
+        // introspection endpoints. Neither is supported by this fixture.
+        XCTAssertEqual(server.requests.filter { $0.method == "GET" }.count, 3)
+        XCTAssertEqual(Set(server.requests.map(\.path)), Set(["/v1/models", "/props", "/api/v1/models", "/v1/chat/completions"]))
+        XCTAssertEqual(server.requests.filter { $0.method == "POST" }.map(\.path), ["/v1/chat/completions"])
+        let chatRequest = try XCTUnwrap(server.requests.first { $0.path == "/v1/chat/completions" })
+        let body = try XCTUnwrap(chatRequest.jsonBody)
         XCTAssertEqual(body["model"] as? String, "local-chat")
         XCTAssertEqual(body["stream"] as? Bool, true)
         XCTAssertEqual(body["max_tokens"] as? Int, 1_024)
@@ -504,9 +509,16 @@ final class LocalModelClientTests: XCTestCase {
         stream: Data
     ) async throws {
         let server = try LoopbackHTTPServer { request in
-            request.method == "GET"
-                ? .json(modelList)
-                : .stream(stream, contentType: backend == .ollama ? "application/x-ndjson" : "text/event-stream")
+            if backend == .ollama {
+                return request.method == "GET"
+                    ? .json(modelList)
+                    : .stream(stream, contentType: "application/x-ndjson")
+            }
+            switch request.path {
+            case "/v1/models": return .json(modelList)
+            case "/props", "/api/v1/models": return .response(status: 404, headers: [:], body: Data())
+            default: return .stream(stream, contentType: "text/event-stream")
+            }
         }
         defer { server.stop() }
         let settings = backend == .ollama
@@ -520,8 +532,18 @@ final class LocalModelClientTests: XCTestCase {
                 return XCTFail("Unexpected error for \(label): \(error)")
             }
         }
-        // An OpenAI-compatible run also asks LM Studio's API for the loaded context.
-        XCTAssertEqual(server.requests.map(\.method), backend == .ollama ? ["GET", "POST"] : ["GET", "GET", "POST"], "\(label)")
+        if backend == .ollama {
+            XCTAssertEqual(server.requests.map(\.method), ["GET", "POST"], "\(label)")
+            XCTAssertEqual(server.requests.map(\.path), ["/api/tags", "/api/chat"], "\(label)")
+        } else {
+            XCTAssertEqual(server.requests.filter { $0.method == "GET" }.count, 3, "\(label)")
+            XCTAssertEqual(
+                Set(server.requests.map(\.path)),
+                Set(["/v1/models", "/props", "/api/v1/models", "/v1/chat/completions"]),
+                "\(label)"
+            )
+            XCTAssertEqual(server.requests.filter { $0.method == "POST" }.map(\.path), ["/v1/chat/completions"], "\(label)")
+        }
     }
 
     private func serverStallingChatBody(gate: StallGate) throws -> LoopbackHTTPServer {
@@ -567,7 +589,7 @@ final class LocalModelClientTests: XCTestCase {
 
         let info = try await makeClient().contextInfo(settings: settings)
         XCTAssertEqual(info, LocalModelContextInfo(modelMaximumTokens: 262_144, loadedTokens: 4_096, isLoaded: true))
-        XCTAssertEqual(server.requests.map(\.path), ["/api/v1/models"])
+        XCTAssertEqual(Set(server.requests.map(\.path)), Set(["/props", "/api/v1/models"]))
     }
 
     func testLMStudioV0FallbackAndOtherServersReportNothing() async throws {
@@ -579,7 +601,7 @@ final class LocalModelClientTests: XCTestCase {
 
         let info = try await makeClient().contextInfo(settings: openAISettings(server: server, model: "meta/llama 3"))
         XCTAssertEqual(info, LocalModelContextInfo(modelMaximumTokens: 131_072, loadedTokens: nil, isLoaded: false))
-        XCTAssertEqual(server.requests.map(\.path), ["/api/v1/models", "/api/v0/models/meta%2Fllama%203"])
+        XCTAssertEqual(Set(server.requests.map(\.path)), Set(["/props", "/api/v1/models", "/api/v0/models/meta%2Fllama%203"]))
 
         let unknown = try await makeClient().contextInfo(settings: openAISettings(server: server, model: "plain"))
         XCTAssertFalse(unknown.reportsAnything)
@@ -690,6 +712,133 @@ final class LocalModelClientTests: XCTestCase {
         settings.keepAliveMinutes = 240
         let roundTrip = try JSONDecoder().decode(LocalModelSettings.self, from: JSONEncoder().encode(settings))
         XCTAssertEqual(roundTrip.keepAliveMinutes, 240)
+        XCTAssertNil(roundTrip.reasoningEffort)
+    }
+
+    func testLlamaCppPropsReadsLoadedContextAndSupportedReasoningLevels() throws {
+        let data = Data(#"{"default_generation_settings":{"n_ctx":8192},"chat_template_caps":{"reasoning_effort_levels":["low","high","xhigh","high",7,"not a level"]}}"#.utf8)
+
+        let info = try XCTUnwrap(LocalModelClient.parseLlamaCppProps(data))
+        XCTAssertEqual(info.loadedTokens, 8_192)
+        XCTAssertEqual(info.isLoaded, true)
+        XCTAssertEqual(info.reasoningEffortLevels, ["low", "high", "xhigh"])
+        XCTAssertNil(info.modelMaximumTokens)
+    }
+
+    func testLlamaCppPropsAcceptsCapabilitiesWithoutContextAndRejectsMalformedValues() throws {
+        let noContext = Data(#"{"chat_template_caps":{"reasoning_effort_levels":["low","xhigh"]}}"#.utf8)
+        XCTAssertEqual(LocalModelClient.parseLlamaCppProps(noContext)?.reasoningEffortLevels, ["low", "xhigh"])
+
+        let invalidContext = Data(#"{"default_generation_settings":{"n_ctx":true},"chat_template_caps":{"reasoning_effort_levels":["has spaces",""]}}"#.utf8)
+        XCTAssertNil(LocalModelClient.parseLlamaCppProps(invalidContext))
+        XCTAssertNil(LocalModelClient.parseLlamaCppProps(Data(repeating: 0x20, count: LocalModelClient.maximumResponseBytes + 1)))
+    }
+
+    func testLlamaCppPropsContextLimitRefusesBeforeSendingChat() async throws {
+        let models = Data(#"{"data":[{"id":"local-chat"}]}"#.utf8)
+        let props = Data(#"{"default_generation_settings":{"n_ctx":4096}}"#.utf8)
+        let server = try LoopbackHTTPServer { request in
+            switch request.path {
+            case "/v1/models": .json(models)
+            case "/props": .json(props)
+            default: .response(status: 404, headers: [:], body: Data())
+            }
+        }
+        defer { server.stop() }
+        var settings = openAISettings(server: server, model: "local-chat")
+        settings.contextWindowTokens = 8_192
+
+        do {
+            _ = try await makeClient().generate(settings: settings, prompt: "Hello", cancellationRequestURL: nil)
+            XCTFail("A configured context above llama.cpp's loaded n_ctx must be refused.")
+        } catch let error as AgentBridgeError {
+            guard case .invalidInput(let message) = error else { return XCTFail("Unexpected error: \(error)") }
+            XCTAssertTrue(message.contains("4096"), message)
+            XCTAssertTrue(message.contains("8192"), message)
+        }
+        XCTAssertTrue(server.requests.contains { $0.path == "/props" })
+        XCTAssertFalse(server.requests.contains { $0.path == "/v1/chat/completions" })
+    }
+
+    func testAdvertisedReasoningEffortIsCheckedBeforeSendingChat() async throws {
+        let models = Data(#"{"data":[{"id":"local-chat"}]}"#.utf8)
+        let props = Data(#"{"default_generation_settings":{"n_ctx":8192},"chat_template_caps":{"reasoning_effort_levels":["low","high","xhigh"]}}"#.utf8)
+        let server = try LoopbackHTTPServer { request in
+            switch request.path {
+            case "/v1/models": .json(models)
+            case "/props": .json(props)
+            default: .response(status: 404, headers: [:], body: Data())
+            }
+        }
+        defer { server.stop() }
+        var settings = openAISettings(server: server, model: "local-chat")
+        settings.reasoningEffort = "medium"
+
+        do {
+            _ = try await makeClient().generate(settings: settings, prompt: "Hello", cancellationRequestURL: nil)
+            XCTFail("An effort excluded by the server's chat template must be refused.")
+        } catch let error as AgentBridgeError {
+            guard case .invalidInput(let message) = error else { return XCTFail("Unexpected error: \(error)") }
+            XCTAssertTrue(message.contains("low, high, xhigh"), message)
+        }
+        XCTAssertFalse(server.requests.contains { $0.path == "/v1/chat/completions" })
+    }
+
+    func testMissingPropsUsesNoAdvertisedLevelsButKeepsServerDefaultAndExplicitChoiceSafe() async throws {
+        let models = Data(#"{"data":[{"id":"local-chat"}]}"#.utf8)
+        let stream = Data([
+            #"data: {"choices":[{"delta":{"content":"ok"},"finish_reason":null}]}"#,
+            #"data: {"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+            "data: [DONE]"
+        ].joined(separator: "\n\n").appending("\n\n").utf8)
+        let server = try LoopbackHTTPServer { request in
+            switch request.path {
+            case "/v1/models": .json(models)
+            case "/v1/chat/completions": .stream(stream, contentType: "text/event-stream")
+            default: .response(status: 404, headers: [:], body: Data())
+            }
+        }
+        defer { server.stop() }
+        var settings = openAISettings(server: server, model: "local-chat")
+        settings.reasoningEffort = "xhigh"
+
+        let response = try await makeClient().generate(settings: settings, prompt: "Hello", cancellationRequestURL: nil)
+        XCTAssertEqual(response.text, "ok")
+        let info = try await makeClient().contextInfo(settings: settings)
+        XCTAssertNil(info.reasoningEffortLevels, "No /props capability data means compatibility is unknown.")
+        XCTAssertFalse(LocalModelSettings.commonReasoningEfforts.contains("medium"), "Do not imply medium is supported when the server reported no capabilities.")
+        let chat = try XCTUnwrap(server.requests.first { $0.path == "/v1/chat/completions" })
+        XCTAssertEqual(chat.jsonBody?["reasoning_effort"] as? String, "xhigh")
+    }
+
+    func testReasoningEffortPayloadIsOpenAIOnlyAndServerDefaultIsOmitted() throws {
+        func body(_ settings: LocalModelSettings) throws -> [String: Any] {
+            let request = try LocalModelClient.chatRequest(settings: settings, prompt: "Hello")
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        }
+
+        var settings = LocalModelSettings(backend: .openAICompatible, endpoint: "http://127.0.0.1:1234/v1", model: "local-chat")
+        XCTAssertNil(try body(settings)["reasoning_effort"], "Server default sends no override.")
+        settings.reasoningEffort = "xhigh"
+        XCTAssertEqual(try body(settings)["reasoning_effort"] as? String, "xhigh")
+
+        settings.backend = .ollama
+        settings.endpoint = "http://127.0.0.1:11434"
+        XCTAssertNil(try body(settings)["reasoning_effort"], "Ollama's native payload has no effort field.")
+    }
+
+    func testReasoningEffortSettingsValidateAndDecodeLegacySettings() throws {
+        let legacy = Data(#"{"backend":"openAICompatible","endpoint":"http://127.0.0.1:1234/v1","model":"qwen","contextWindowTokens":8192,"maxOutputTokens":1024}"#.utf8)
+        let decoded = try JSONDecoder().decode(LocalModelSettings.self, from: legacy)
+        XCTAssertNil(decoded.reasoningEffort, "Existing settings use the server default.")
+
+        var settings = decoded
+        for level in LocalModelSettings.commonReasoningEfforts {
+            settings.reasoningEffort = level
+            XCTAssertNoThrow(try settings.validate())
+        }
+        settings.reasoningEffort = "invalid effort"
+        XCTAssertThrowsError(try settings.validate())
     }
 
     private func ollamaSettings(server: LoopbackHTTPServer, model: String) -> LocalModelSettings {

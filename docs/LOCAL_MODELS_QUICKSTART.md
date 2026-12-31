@@ -65,7 +65,7 @@ agentbridge local context --apply
 
 Before each run, AgentBridge checks the context LM Studio actually loaded. If the AgentBridge context window is larger, the run is refused before anything is sent, and the message shows both numbers. Lower the AgentBridge setting, or reload the model in LM Studio with a longer context.
 
-Other OpenAI-compatible servers connect the same way, but they do not report their context size, so set the context window yourself.
+llama.cpp's server connects the same way, and its loaded context is detected and checked too. Other OpenAI-compatible servers do not report their context size, so set the context window yourself.
 
 ## Check the connection
 
@@ -92,6 +92,6 @@ Local suits focused work on a few files. When the model needs to explore the pro
 ## Troubleshooting
 
 - **The model list is empty:** check that the server is running, the model is downloaded or loaded, and the address is a loopback address.
-- **A run is refused because LM Studio loaded a smaller context:** lower the AgentBridge context window, or reload the model in LM Studio with a longer context.
+- **A run is refused because the server loaded a smaller context:** lower the AgentBridge context window, or reload the model with a longer context.
 - **The preview says the input or output is over budget:** select fewer or smaller files, run the suggested groups one at a time, or raise the context window and output reserve in the Local model settings (with the CLI, `agentbridge local configure` with `--context-window` and `--max-output`, together with `--backend`, `--endpoint` and `--model`).
 - **Replies are slow or memory runs out:** switch to a smaller model, or lower the context window.

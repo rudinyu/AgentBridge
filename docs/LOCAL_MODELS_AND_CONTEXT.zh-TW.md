@@ -41,11 +41,18 @@ agentbridge chat send CHAT-ID < prompt.txt
 
 - **Ollama** 透過 `/api/show` 回報模型最大值；執行中的模型透過 `/api/ps` 回報載入的上下文。Ollama 每次要求都會使用 AgentBridge 送出的上下文視窗（`num_ctx`），因此建議值是模型最大值，並依這台 Mac 的記憶體限制：少於 12 GB 為 8,192 tokens、少於 24 GB 為 16,384、少於 48 GB 為 32,768，以上為 65,536。
 - **LM Studio** 透過自己的 REST API 回報兩者（LM Studio 0.4 以後為 `/api/v1/models`；0.3.6 以後的 `/api/v0/models/{id}` 只提供最大值）。OpenAI 相容服務會沿用載入模型時的上下文，不理會要求中的設定，因此建議值就是載入的上下文。若要更大，請在 LM Studio 以更長的上下文長度重新載入模型。
+- **llama.cpp** 透過 `/props` 回報載入模型時的上下文，因此建議值就是載入的上下文。若要更大，請以更長的上下文重新啟動它的伺服器。
 - 其他 OpenAI 相容服務不會回報，請自行設定上下文視窗。
 
 「使用 N tokens」會把建議值填入表單；若輸出保留量會讓輸入沒有空間，會一併調低為視窗的四分之一。保存後才會使用。`agentbridge local context --apply` 會直接保存。建議值一律落在 App 接受的 1,024–131,072 tokens 範圍內。
 
-每次 OpenAI 相容的執行前，AgentBridge 也會向 LM Studio 的 `/api/v1/models` 查詢載入的上下文。設定的上下文視窗大於 LM Studio 載入模型時的上下文時，會在送出任何內容前拒絕執行，訊息會列出兩個數字。沒有這個 API 的服務每次執行多一個要求，不做這項檢查。
+每次 OpenAI 相容的執行前，AgentBridge 也會透過 LM Studio 的 `/api/v1/models` 與 llama.cpp 的 `/props` 查詢載入的上下文。設定的上下文視窗大於伺服器載入模型時的上下文時，會在送出任何內容前拒絕執行，訊息會列出兩個數字。兩種 API 都沒有的服務每次執行多兩個要求，不做這項檢查。
+
+伺服器有回報載入的上下文時，上下文預覽會採用設定值與載入值中較小的一個：App 使用最近一次「偵測上下文容量」的結果，CLI 則在每次預覽時查詢。設定值較大時，執行仍會被拒絕，請先調低設定的上下文視窗。
+
+### 推理強度
+
+後端為 OpenAI 相容服務時，Local 模型設定中的「**推理強度**」，或 `agentbridge local configure ... --reasoning-effort default|LEVEL`，會在每次聊天要求中送出 `reasoning_effort`。選「**伺服器預設**」則不送出。按過「偵測上下文容量」後，選項會是 llama.cpp 針對模型對話範本回報的強度；每次執行前，不在清單中的強度會在送出任何內容前被拒絕。伺服器沒有回報強度時，常見選項與自訂強度會直接送出、不做檢查，伺服器可能忽略或拒絕。Ollama 不會收到這個設定。
 
 ### 保持模型載入
 
