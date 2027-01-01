@@ -2494,10 +2494,11 @@
 "value.file.untracked" = "新增";
 "value.file.unknown" = "未知";
 "Server default" = "伺服器預設";
-"Custom level: %@" = "自訂強度：%@";
-"Not reported by the server: %@" = "伺服器未回報此選項：%@";
+"%@ (custom level)" = "%@（自訂強度）";
+"%@ (not reported by the server)" = "%@（伺服器未回報）";
 "none (thinking off)" = "none（關閉思考）";
 "Reasoning choices come from the local server's reported chat-template capabilities. Server default sends no reasoning_effort field." = "推理強度選項取自本機伺服器回報的對話範本能力。選擇伺服器預設時不會傳送 reasoning_effort 欄位。";
+"Detect context size also asks the server which reasoning levels it supports. Until then, Server default is safest; common choices are sent per request and may be ignored or rejected. A custom level is also unverified." = "「偵測上下文容量」也會詢問伺服器支援哪些推理強度。在那之前，伺服器預設最安全；選擇常見強度後會隨每次要求傳送，也可能被忽略或拒絕。自訂強度同樣未經伺服器確認。";
 "The local server did not report supported reasoning levels. Server default is safest; common choices are sent per request and may be ignored or rejected. A custom level is also unverified." = "本機伺服器沒有回報支援的推理強度。伺服器預設最安全；選擇常見強度後會隨每次要求傳送，也可能被忽略或拒絕。自訂強度同樣未經伺服器確認。";
 "Custom level (unverified)" = "自訂強度（未驗證）";
 "A custom effort value is sent without server capability validation and may be ignored or rejected." = "自訂強度會在未經伺服器能力驗證的情況下隨要求送出，可能遭忽略或拒絕。";

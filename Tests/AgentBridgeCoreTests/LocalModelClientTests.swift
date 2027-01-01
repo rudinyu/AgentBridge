@@ -835,7 +835,7 @@ final class LocalModelClientTests: XCTestCase {
         XCTAssertEqual(response.text, "ok")
         let info = try await makeClient().contextInfo(settings: settings)
         XCTAssertNil(info.reasoningEffortLevels, "No /props capability data means compatibility is unknown.")
-        XCTAssertFalse(LocalModelSettings.commonReasoningEfforts.contains("medium"), "Do not imply medium is supported when the server reported no capabilities.")
+        XCTAssertEqual(LocalModelSettings.commonReasoningEfforts, ["low", "medium", "high", "xhigh"], "Common levels, shown as unverified, without a gap between low and high.")
         let chat = try XCTUnwrap(server.requests.first { $0.path == "/v1/chat/completions" })
         XCTAssertEqual(chat.jsonBody?["reasoning_effort"] as? String, "xhigh")
     }

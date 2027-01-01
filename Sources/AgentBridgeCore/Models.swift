@@ -55,12 +55,10 @@ public struct LocalModelSettings: Codable, Equatable, Sendable {
         self.reasoningEffort = reasoningEffort
     }
 
-    /// Levels shown when the endpoint does not advertise its own supported
-    /// choices. The server default remains the initial selection.
-    /// Conservative choices known to be useful with local reasoning templates.
-    /// Other values can be entered manually when the server does not advertise
-    /// capabilities; that choice is explicitly marked as unverified in the UI.
-    public static let commonReasoningEfforts = ["low", "high", "xhigh"]
+    /// Common levels shown when the endpoint does not advertise its own. None of
+    /// them is known to be supported, which the UI says next to them; the server
+    /// default remains the initial selection, and others can be entered manually.
+    public static let commonReasoningEfforts = ["low", "medium", "high", "xhigh"]
 
     /// Turns thinking off. llama.cpp's server handles this value itself, so it
     /// works whether or not the model's chat template lists it as a level.

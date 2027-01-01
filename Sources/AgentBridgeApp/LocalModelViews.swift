@@ -1,13 +1,45 @@
 import AgentBridgeCore
 import SwiftUI
 
+/// What the App shows for a Local model's reasoning effort. `info` is what the
+/// last detection returned, or nil when the server has not been asked.
+@MainActor
+enum LocalReasoningEffortPresentation {
+    static func choices(info: LocalModelContextInfo?) -> [String] {
+        info?.reasoningEffortChoices ?? LocalModelSettings.commonReasoningEfforts
+    }
+
+    /// The level comes first, so a narrow picker cuts the remark and not the level.
+    static func label(_ effort: String, info: LocalModelContextInfo?, model: AppModel) -> String {
+        if choices(info: info).contains(effort) {
+            return effort == LocalModelSettings.reasoningEffortOff ? model.localized("none (thinking off)") : effort
+        }
+        return info?.reasoningEffortLevels == nil
+            ? model.localizedFormat("%@ (custom level)", effort)
+            : model.localizedFormat("%@ (not reported by the server)", effort)
+    }
+
+    static func note(info: LocalModelContextInfo?, model: AppModel) -> String {
+        guard let info else {
+            return model.localized("Detect context size also asks the server which reasoning levels it supports. Until then, Server default is safest; common choices are sent per request and may be ignored or rejected. A custom level is also unverified.")
+        }
+        return info.reasoningEffortLevels == nil
+            ? model.localized("The local server did not report supported reasoning levels. Server default is safest; common choices are sent per request and may be ignored or rejected. A custom level is also unverified.")
+            : model.localized("Reasoning choices come from the local server's reported chat-template capabilities. Server default sends no reasoning_effort field.")
+    }
+}
+
 struct LocalModelSettingsSection: View {
     @Bindable var model: AppModel
 
     private var localSettings: LocalModelSettings { model.settings.localModel }
 
     private var reasoningEffortChoices: [String] {
-        model.localModelContextInfo?.reasoningEffortChoices ?? LocalModelSettings.commonReasoningEfforts
+        LocalReasoningEffortPresentation.choices(info: model.localModelContextInfo)
+    }
+
+    private func effortLabel(_ effort: String) -> String {
+        LocalReasoningEffortPresentation.label(effort, info: model.localModelContextInfo, model: model)
     }
 
     var body: some View {
@@ -47,25 +79,25 @@ struct LocalModelSettingsSection: View {
                 Text(model.localized("Context window: 1,024–131,072 tokens. Output reserve: 1–32,768 tokens, leaving at least 513 tokens for input and safety margin. Token estimates are approximate."))
                     .font(.caption2).foregroundStyle(.secondary)
                 if localSettings.backend == .openAICompatible {
-                    Picker(model.localized("Reasoning effort"), selection: $model.settings.localModel.reasoningEffort) {
-                        Text(model.localized("Server default")).tag(Optional<String>.none)
-                        ForEach(reasoningEffortChoices, id: \.self) { effort in
-                            Text(effort == LocalModelSettings.reasoningEffortOff ? model.localized("none (thinking off)") : effort)
-                                .tag(Optional(effort))
+                    // The name goes above the picker, so the sidebar leaves the
+                    // whole width to the selected level.
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.localized("Reasoning effort"))
+                            .accessibilityHidden(true)
+                        Picker(model.localized("Reasoning effort"), selection: $model.settings.localModel.reasoningEffort) {
+                            Text(model.localized("Server default")).tag(Optional<String>.none)
+                            ForEach(reasoningEffortChoices, id: \.self) { effort in
+                                Text(effortLabel(effort)).tag(Optional(effort))
+                            }
+                            if let selected = localSettings.reasoningEffort,
+                               !reasoningEffortChoices.contains(selected) {
+                                Text(effortLabel(selected)).tag(Optional(selected))
+                            }
                         }
-                        if let selected = localSettings.reasoningEffort,
-                           !reasoningEffortChoices.contains(selected) {
-                            Text(model.localModelContextInfo?.reasoningEffortLevels == nil
-                                ? model.localizedFormat("Custom level: %@", selected)
-                                : model.localizedFormat("Not reported by the server: %@", selected))
-                                .tag(Optional(selected))
-                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
                     }
-                    .pickerStyle(.menu)
-                    if model.localModelContextInfo?.reasoningEffortLevels != nil {
-                        Text(model.localized("Reasoning choices come from the local server's reported chat-template capabilities. Server default sends no reasoning_effort field."))
-                            .font(.caption2).foregroundStyle(.secondary)
-                    } else {
+                    if model.localModelContextInfo?.reasoningEffortLevels == nil {
                         TextField(model.localized("Custom level (unverified)"), text: Binding(
                             get: {
                                 guard let selected = localSettings.reasoningEffort,
@@ -86,9 +118,10 @@ struct LocalModelSettingsSection: View {
                         ))
                         .textFieldStyle(.roundedBorder)
                         .accessibilityHint(model.localized("A custom effort value is sent without server capability validation and may be ignored or rejected."))
-                        Text(model.localized("The local server did not report supported reasoning levels. Server default is safest; common choices are sent per request and may be ignored or rejected. A custom level is also unverified."))
-                            .font(.caption2).foregroundStyle(.secondary)
                     }
+                    Text(LocalReasoningEffortPresentation.note(info: model.localModelContextInfo, model: model))
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 LocalContextDetectionView(model: model)
                 if localSettings.backend == .ollama {

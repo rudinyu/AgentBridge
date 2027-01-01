@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The Local reasoning effort picker also offers `medium` when the server has not reported its levels. As before, these common levels are not checked with the server.
+
+### Fixed
+
+- The Local reasoning effort picker shows the whole selected level in the sidebar. A custom level, or one the server does not report, used to be cut off before its name.
+- Before **Detect context size** has been used, the Local model settings no longer say that the server did not report its reasoning levels. They say that detection also asks for them.
+
 ## 0.26.0 — 2026-12-31
 
 ### Added
