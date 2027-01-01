@@ -10,6 +10,7 @@
 
 - The Local reasoning effort picker shows the whole selected level in the sidebar. A custom level, or one the server does not report, used to be cut off before its name.
 - Before **Detect context size** has been used, the Local model settings no longer say that the server did not report its reasoning levels. They say that detection also asks for them.
+- A selected `none` is always shown as turning thinking off. After a restart, or when the server does not report its levels, it was called a custom level.
 
 ## 0.26.0 — 2026-12-31
 

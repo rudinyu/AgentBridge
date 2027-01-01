@@ -11,9 +11,9 @@ enum LocalReasoningEffortPresentation {
 
     /// The level comes first, so a narrow picker cuts the remark and not the level.
     static func label(_ effort: String, info: LocalModelContextInfo?, model: AppModel) -> String {
-        if choices(info: info).contains(effort) {
-            return effort == LocalModelSettings.reasoningEffortOff ? model.localized("none (thinking off)") : effort
-        }
+        // `none` means the same before detection, when it is not among the choices.
+        if effort == LocalModelSettings.reasoningEffortOff { return model.localized("none (thinking off)") }
+        if choices(info: info).contains(effort) { return effort }
         return info?.reasoningEffortLevels == nil
             ? model.localizedFormat("%@ (custom level)", effort)
             : model.localizedFormat("%@ (not reported by the server)", effort)
