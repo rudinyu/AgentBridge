@@ -30,7 +30,6 @@ final class LocalReasoningEffortPresentationTests: XCTestCase {
         let english = try makeModel(.english)
         defer { english.appLanguage = savedLanguage }
         XCTAssertEqual(Presentation.label("medium", info: nil, model: english), "medium")
-        XCTAssertEqual(Presentation.label("none", info: reported, model: english), "none (thinking off)")
         XCTAssertEqual(Presentation.label("turbo", info: nil, model: english), "turbo (custom level)")
         XCTAssertEqual(Presentation.label("turbo", info: unreported, model: english), "turbo (custom level)")
         XCTAssertEqual(Presentation.label("turbo", info: reported, model: english), "turbo (not reported by the server)")
@@ -38,6 +37,18 @@ final class LocalReasoningEffortPresentationTests: XCTestCase {
         english.appLanguage = .traditionalChinese
         XCTAssertEqual(Presentation.label("turbo", info: nil, model: english), "turbo（自訂強度）")
         XCTAssertEqual(Presentation.label("turbo", info: reported, model: english), "turbo（伺服器未回報）")
+    }
+
+    func testNoneIsNeverCalledACustomLevel() throws {
+        let savedLanguage = AppLanguage.saved
+        let model = try makeModel(.english)
+        defer { model.appLanguage = savedLanguage }
+        for info in [nil, unreported, reported] {
+            model.appLanguage = .english
+            XCTAssertEqual(Presentation.label("none", info: info, model: model), "none (thinking off)")
+            model.appLanguage = .traditionalChinese
+            XCTAssertEqual(Presentation.label("none", info: info, model: model), "none（關閉思考）")
+        }
     }
 
     func testTheNoteSaysNotReportedOnlyAfterTheServerWasAsked() throws {
